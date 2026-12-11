@@ -3,7 +3,7 @@ from xml.dom import minidom
 
 import pytest
 
-from rigdoctor import icons
+from setup_ready import icons
 
 
 def test_svg_is_wellformed_and_colored():

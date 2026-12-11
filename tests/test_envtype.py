@@ -2,8 +2,8 @@
 import os
 import sys
 
-from rigdoctor import envtype
-from rigdoctor.envtype import detect_environment, find_conda
+from setup_ready import envtype
+from setup_ready.envtype import detect_environment, find_conda
 
 
 def test_list_target_pythons_drops_current_when_frozen(monkeypatch):
@@ -240,19 +240,19 @@ def test_conda_prefix_for_name_micromamba_default_root(monkeypatch):
 
 
 def test_resolve_new_python_conda_vs_venv():
-    from rigdoctor import envtype
+    from setup_ready import envtype
     assert envtype.resolve_new_python("/p", "conda") == envtype._env_python("/p")
     assert envtype.resolve_new_python("/p", "conda-base") == envtype._env_python("/p")
     assert envtype.resolve_new_python("/p", "venv") == envtype._venv_python("/p")
 
 
 def test_verify_python_argv_checks_pip():
-    from rigdoctor import envtype
+    from setup_ready import envtype
     assert envtype.verify_python_argv("/x/python") == ["/x/python", "-m", "pip", "--version"]
 
 
 def test_target_dir_ok_for_create():
-    from rigdoctor import envtype
+    from setup_ready import envtype
     # missing path -> ok
     ok, key = envtype.target_dir_ok_for_create("/new", exists=lambda p: False)
     assert ok and key == ""
@@ -273,7 +273,7 @@ def test_target_dir_ok_for_create():
 def test_target_dir_ok_for_create_unreadable_dir_fails_closed(monkeypatch):
     # A populated-but-unlistable dir (Windows ACL / POSIX 0311) must NOT be mistaken for empty:
     # the default listdir must fail closed on OSError, else `python -m venv` clobbers its contents.
-    from rigdoctor import envtype
+    from setup_ready import envtype
 
     def _deny(p):
         raise PermissionError("listing denied")
@@ -284,7 +284,7 @@ def test_target_dir_ok_for_create_unreadable_dir_fails_closed(monkeypatch):
 
 
 def test_can_delete_venv_happy_and_refusals():
-    from rigdoctor import envtype
+    from setup_ready import envtype
     import os
     root = "/home/u/.virtualenvs"
     good = root + "/proj"
@@ -335,7 +335,7 @@ def test_can_delete_venv_happy_and_refusals():
 
 
 def test_can_delete_conda_happy_and_refusals():
-    from rigdoctor import envtype
+    from setup_ready import envtype
     import os
     rp = lambda p: p
     env = "/opt/conda/envs/dev"
@@ -372,7 +372,7 @@ def test_can_delete_conda_happy_and_refusals():
 def test_can_delete_venv_fails_closed_without_containment():
     # a forgetful caller that omits venv_roots/project_dir must NOT get an approval: the guard
     # cannot prove containment, so it has to refuse rather than fall through to (True, "").
-    from rigdoctor import envtype
+    from setup_ready import envtype
     import os
     good = "/home/u/.virtualenvs/proj"
     rp = lambda p: p
@@ -388,7 +388,7 @@ def test_can_delete_venv_fails_closed_without_containment():
 def test_can_delete_venv_refuses_home_floor():
     # target IS the home dir (realpath). Give it a root it's (non-strictly) contained under so
     # containment alone would not explain a refusal - only the floor check can.
-    from rigdoctor import envtype
+    from setup_ready import envtype
     import os
     home = "/home/u"
     rp = lambda p: p
@@ -404,7 +404,7 @@ def test_can_delete_venv_refuses_home_floor():
 def test_can_delete_conda_fails_closed_without_running_prefix():
     # a valid-looking, non-base conda env with running_prefix=None must be refused: without the
     # active interpreter's prefix we cannot prove this env is not the one currently running.
-    from rigdoctor import envtype
+    from setup_ready import envtype
     import os
     env = "/opt/conda/envs/dev"
     rp = lambda p: p
@@ -416,7 +416,7 @@ def test_can_delete_conda_fails_closed_without_running_prefix():
 
 
 def test_can_delete_conda_refuses_falsy_prefix():
-    from rigdoctor import envtype
+    from setup_ready import envtype
     ok, key = envtype.can_delete_conda("", "dev")
     assert ok is False and key == "pkg.not_a_conda_env"
     ok, key = envtype.can_delete_conda(None, "dev")

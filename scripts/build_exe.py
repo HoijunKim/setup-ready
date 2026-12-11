@@ -1,4 +1,4 @@
-"""Build the standalone rigdoctor binaries with PyInstaller.
+"""Build the standalone setup-ready binaries with PyInstaller.
 
     python scripts/build_exe.py            # console doctor only
     python scripts/build_exe.py --gui      # desktop GUI only
@@ -8,7 +8,7 @@ Prereqs in the build environment (per OS - PyInstaller cannot cross-compile):
     pip install -e ".[build]"              # pyinstaller + opencv + pyserial (console doctor)
     pip install -e ".[build,gui]"          # + PySide6 for the desktop GUI (--gui / --all)
 
-Produces dist/rigdoctor and/or dist/rigdoctor-gui (with .exe on Windows).
+Produces dist/setup-ready and/or dist/setup-ready-gui (with .exe on Windows).
 """
 from __future__ import annotations
 
@@ -20,12 +20,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PKG = ROOT / "packaging"
 SPECS = {
-    "console": PKG / "rigdoctor.spec",
-    "gui": PKG / "rigdoctor-gui.spec",
+    "console": PKG / "setup-ready.spec",
+    "gui": PKG / "setup-ready-gui.spec",
 }
 ARTIFACTS = {
-    "console": "rigdoctor",
-    "gui": "rigdoctor-gui",
+    "console": "setup-ready",
+    "gui": "setup-ready-gui",
 }
 
 

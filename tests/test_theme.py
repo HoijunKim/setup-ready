@@ -1,5 +1,5 @@
 """Pure tests for the theme token module (no Qt, no subprocess, no network)."""
-from rigdoctor import theme
+from setup_ready import theme
 
 
 def test_detect_mode_by_luminance():

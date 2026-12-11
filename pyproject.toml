@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "rigdoctor"
+name = "setup-ready"
 version = "0.1.0"
 description = "System health check and PyTorch/CUDA setup for Python ML workstations (CLI + desktop GUI)"
 readme = "README.md"
@@ -16,8 +16,8 @@ dev = ["pytest>=7.0"]
 build = ["pyinstaller>=6.0", "opencv-python>=4.8", "pyserial>=3.5"]
 
 [project.scripts]
-rigdoctor = "rigdoctor.doctor:main"
-rigdoctor-gui = "rigdoctor.doctor_gui:main"
+setup-ready = "setup_ready.doctor:main"
+setup-ready-gui = "setup_ready.doctor_gui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

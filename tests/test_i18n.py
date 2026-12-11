@@ -1,5 +1,5 @@
 """Tests for the doctor GUI translations."""
-from rigdoctor import i18n
+from setup_ready import i18n
 
 
 def test_tr_en_ko():

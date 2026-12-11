@@ -1,5 +1,5 @@
 """Tests for the use-case profile lens (pure)."""
-from rigdoctor import i18n, profiles
+from setup_ready import i18n, profiles
 
 
 def test_profiles_have_valid_fields_and_i18n():

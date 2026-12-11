@@ -11,8 +11,8 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from rigdoctor import doctor_gui
-from rigdoctor.health import Check, HealthReport, Status
+from setup_ready import doctor_gui
+from setup_ready.health import Check, HealthReport, Status
 
 
 def _report():
@@ -37,7 +37,7 @@ def _qapp():
 
 def test_remedy_worker_runner_seam():
     _qapp()
-    from rigdoctor.remedies import PIP, Remedy
+    from setup_ready.remedies import PIP, Remedy
     rem = Remedy("x", PIP, "remedy.install_dist", argv=["pip", "install", "x"])
 
     def runner(cmd, emit):
@@ -55,7 +55,7 @@ def test_remedy_worker_runner_seam():
 
 def test_conda_remedy_includes_pip_and_uses_python_m_pip():
     _qapp()
-    from rigdoctor.remedies import CONDA_ENV, Remedy
+    from setup_ready.remedies import CONDA_ENV, Remedy
     cmds = []
 
     def runner(cmd, emit):
@@ -77,7 +77,7 @@ def test_conda_remedy_includes_pip_and_uses_python_m_pip():
 
 def test_conda_remedy_micromamba_omits_no_capture_output():
     _qapp()
-    from rigdoctor.remedies import CONDA_ENV, Remedy
+    from setup_ready.remedies import CONDA_ENV, Remedy
     cmds = []
 
     def runner(cmd, emit):
@@ -97,7 +97,7 @@ def test_conda_remedy_micromamba_omits_no_capture_output():
 
 def test_conda_remedy_is_idempotent_when_env_exists():
     _qapp()
-    from rigdoctor.remedies import CONDA_ENV, Remedy
+    from setup_ready.remedies import CONDA_ENV, Remedy
 
     def runner(cmd, emit):
         return 1 if cmd[:2] == ["conda", "create"] else 0   # env already exists -> create fails
@@ -111,8 +111,8 @@ def test_conda_remedy_is_idempotent_when_env_exists():
 
 def test_remedy_worker_no_py312_message_localized(monkeypatch):
     _qapp()
-    from rigdoctor import remedies
-    from rigdoctor.remedies import Remedy
+    from setup_ready import remedies
+    from setup_ready.remedies import Remedy
     monkeypatch.setattr(doctor_gui, "_find_py312", lambda: None)
     w = doctor_gui.RemedyWorker(Remedy("v", remedies.VENV_LABEL, "x"),
                                 runner=lambda c, e: 0, lang="ko")
@@ -124,8 +124,8 @@ def test_remedy_worker_no_py312_message_localized(monkeypatch):
 
 def test_remedy_worker_conda_ready_message_localized():
     _qapp()
-    from rigdoctor import remedies
-    from rigdoctor.remedies import CONDA_ENV, Remedy
+    from setup_ready import remedies
+    from setup_ready.remedies import CONDA_ENV, Remedy
     w = doctor_gui.RemedyWorker(Remedy("c", CONDA_ENV, "x"), runner=lambda c, e: 0, lang="ko")
     lines = []
     w.line.connect(lines.append)
@@ -135,7 +135,7 @@ def test_remedy_worker_conda_ready_message_localized():
 
 def test_test_worker_parses_pass_fail_unknown():
     _qapp()
-    from rigdoctor.selftest import SelfTest
+    from setup_ready.selftest import SelfTest
 
     def make(lines, rc):
         def runner(cmd, emit):
@@ -205,7 +205,7 @@ def test_gui_verify_section_renders_and_shows_results():
 
         # single-flight: run_tests refuses while busy (no worker started)
         win._busy = True
-        from rigdoctor.selftest import cpu_test
+        from setup_ready.selftest import cpu_test
         win.run_tests([cpu_test("py")])
         assert win._test is None
         win._busy = False
@@ -231,7 +231,7 @@ def test_cancel_kills_process_tree(monkeypatch):
     _qapp()
     import subprocess
 
-    from rigdoctor.remedies import CONDA_ENV, Remedy
+    from setup_ready.remedies import CONDA_ENV, Remedy
     calls = []
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a[0]))
     w = doctor_gui.RemedyWorker(Remedy("c", CONDA_ENV, "x"))
@@ -252,7 +252,7 @@ def test_cancel_kills_process_tree(monkeypatch):
 def test_remedy_worker_streams_subprocess_utf8(monkeypatch):
     _qapp()
     import subprocess
-    from rigdoctor.remedies import PIP, Remedy
+    from setup_ready.remedies import PIP, Remedy
 
     class FakeProc:
         def __init__(self):
@@ -445,7 +445,7 @@ def test_picker_stores_targetenv_in_parallel_role(monkeypatch):
     # TargetEnv rides along in a parallel role instead of replacing it.
     app = _qapp()
     try:
-        from rigdoctor import envtype
+        from setup_ready import envtype
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
                                         env_lister=lambda: [])
 
@@ -475,7 +475,7 @@ def test_env_lister_seam_is_used_instead_of_a_real_subprocess(monkeypatch):
     # through by injecting a made-up conda env prefix and checking it lands in the combo.
     app = _qapp()
     try:
-        from rigdoctor import envtype
+        from setup_ready import envtype
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
                                         env_lister=lambda: ["/opt/conda/envs/injected"])
 
@@ -498,7 +498,7 @@ def test_env_lister_seam_is_used_instead_of_a_real_subprocess(monkeypatch):
 def test_backend_accessor(monkeypatch):
     app = _qapp()
     try:
-        from rigdoctor import envtype
+        from setup_ready import envtype
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
                                         env_lister=lambda: [])
 
@@ -524,7 +524,7 @@ def test_force_pip_checkbox_overrides_backend(monkeypatch):
     # needed here.
     app = _qapp()
     try:
-        from rigdoctor import envtype
+        from setup_ready import envtype
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
                                         env_lister=lambda: [])
         monkeypatch.setattr(dlg, "_target",
@@ -633,7 +633,7 @@ def test_backend_prefs_persist_via_qsettings():
     # that sandbox rather than the developer's real machine store.
     from PySide6 import QtCore as _QtCore
     app = _qapp()
-    st = _QtCore.QSettings("rigdoctor", "rigdoctor")
+    st = _QtCore.QSettings("setup-ready", "setup-ready")
     try:
         st.setValue("pkg/channels", "bioconda")
         st.setValue("pkg/force_pip", True)
@@ -687,7 +687,7 @@ def test_log_save_writes_current_text_via_atomic_write(monkeypatch, tmp_path):
         out = str(tmp_path / "log.txt")
         monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
                             staticmethod(lambda *a, **k: (out, "")))
-        doctor_gui._log_save(win, win.log, "rigdoctor-log.txt")
+        doctor_gui._log_save(win, win.log, "setup-ready-log.txt")
         with open(out, encoding="utf-8") as f:
             assert f.read().rstrip("\n") == "save me"        # _atomic_write_text ensures a trailing LF
         win.close()
@@ -703,7 +703,7 @@ def test_log_save_cancelled_writes_nothing(monkeypatch, tmp_path):
         win.log.setPlainText("x")
         monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
                             staticmethod(lambda *a, **k: ("", "")))
-        doctor_gui._log_save(win, win.log, "rigdoctor-log.txt")
+        doctor_gui._log_save(win, win.log, "setup-ready-log.txt")
         assert list(tmp_path.iterdir()) == []                # cancelled -> no write
         win.close()
     finally:
@@ -985,8 +985,8 @@ def test_busy_overlay_toggles_on_scan():
 
 def test_profile_picker_filters_rows_by_use_case():
     from PySide6 import QtWidgets
-    from rigdoctor import profiles
-    from rigdoctor.health import Check, HealthReport, Status
+    from setup_ready import profiles
+    from setup_ready.health import Check, HealthReport, Status
     app = _qapp()
     try:
         r = HealthReport()
@@ -1054,7 +1054,7 @@ def test_frozen_pkg_op_refuses_to_target_the_app(monkeypatch):
 def test_pick_python_builds_a_versioned_install_remedy(monkeypatch):
     import platform
     from PySide6 import QtWidgets
-    from rigdoctor import remedies
+    from setup_ready import remedies
     app = _qapp()
     try:
         win = doctor_gui.DoctorWindow()
@@ -1075,7 +1075,7 @@ def test_pick_python_builds_a_versioned_install_remedy(monkeypatch):
 def test_checkworker_scans_the_given_target(monkeypatch):
     app = _qapp()
     try:
-        from rigdoctor import doctor
+        from setup_ready import doctor
         captured = {}
         monkeypatch.setattr(doctor, "build_report",
                             lambda **k: (captured.update(k), HealthReport())[1])
@@ -1213,7 +1213,7 @@ def test_open_packages_dialog_retranslates_on_language_switch():
 
 
 def test_cross_window_install_mutual_exclusion():
-    from rigdoctor.remedies import PIP, Remedy
+    from setup_ready.remedies import PIP, Remedy
     app = _qapp()
     try:
         win = doctor_gui.DoctorWindow()
@@ -1372,7 +1372,7 @@ def test_gui_window_renders_offscreen():
         win.render()
         assert win._remedy_btns and all(not b.isEnabled() for b in win._remedy_btns)
         assert not win.act_lang_ko.isEnabled()
-        from rigdoctor.remedies import PIP, Remedy
+        from setup_ready.remedies import PIP, Remedy
         win.run_remedy(Remedy("x", PIP, "remedy.install_dist", argv=["pip", "install", "x"]))
         assert win._remedy is None                       # refused while a scan is in flight
         win._set_busy(False)
@@ -1587,7 +1587,7 @@ def test_browse_rejects_non_python(tmp_path, monkeypatch):
 # The pip path is untouched: it keeps dispatching "install"/"uninstall" as before.
 
 def _conda_target(**over):
-    from rigdoctor import envtype
+    from setup_ready import envtype
     fields = dict(label="conda: dev", python_exe="/py", kind="conda", backend="conda",
                   name="dev", prefix="/e", conda_exe="/c", is_base=False, is_shared=False)
     fields.update(over)
@@ -2241,7 +2241,7 @@ def test_set_busy_false_clears_status():
 
 
 def test_packages_dialog_inherits_worker_dialog_mixin():
-    from rigdoctor import doctor_gui
+    from setup_ready import doctor_gui
     assert issubclass(doctor_gui.PackagesDialog, doctor_gui._WorkerDialogMixin)
     # the shared plumbing lives ONLY on the mixin - not re-defined on the dialog (no drift)
     for name in ("_t", "_tr", "retranslate", "_populate_envs", "_default_env_lister",

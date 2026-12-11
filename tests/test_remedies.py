@@ -1,9 +1,9 @@
 """Tests for the remediation catalogue (pure, platform-injected)."""
 import sys
 
-from rigdoctor import remedies
-from rigdoctor.envtype import EnvInfo
-from rigdoctor.health import Check, HealthReport, Status
+from setup_ready import remedies
+from setup_ready.envtype import EnvInfo
+from setup_ready.health import Check, HealthReport, Status
 
 _VENV = EnvInfo("venv", "venv", "v", "/x", False)          # isolated, non-conda
 _CONDA = EnvInfo("conda-env", "Miniconda", "foo", "/x", False)
@@ -32,10 +32,10 @@ def test_no_pip_for_torch_or_blocked_wheel():
         assert remedies.remedies_for(m, _rep(m), system="Linux") == []
 
 
-def test_torch_remedy_pip_installs_into_target_not_rigdoctor_module():
+def test_torch_remedy_pip_installs_into_target_not_setup_ready_module():
     # The torch remedy must pip-install torch straight INTO the target interpreter (the runner adds
-    # the GPU --index-url). It must NOT run `-m rigdoctor.doctor` in the target: an arbitrary picked
-    # env usually has no rigdoctor, so that fails with ModuleNotFoundError.
+    # the GPU --index-url). It must NOT run `-m setup_ready.doctor` in the target: an arbitrary picked
+    # env usually has no setup-ready, so that fails with ModuleNotFoundError.
     c = Check("torch_build", "gpu/torch", Status.WARN, "torch not installed")
     rems = remedies.remedies_for(c, _rep(c), system="Linux", python_exe="/env/py",
                                  py_version=(3, 12))
@@ -43,7 +43,7 @@ def test_torch_remedy_pip_installs_into_target_not_rigdoctor_module():
     assert torch, "torch remedy not offered"
     argv = torch[0].argv
     assert argv == ["/env/py", "-m", "pip", "install", "--upgrade", "torch"]
-    assert "rigdoctor.doctor" not in argv                 # never runs the module in the target
+    assert "setup_ready.doctor" not in argv                 # never runs the module in the target
 
 
 def test_remedies_never_target_the_frozen_app(monkeypatch):

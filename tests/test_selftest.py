@@ -1,8 +1,8 @@
 """Tests for the functional self-test catalogue (pure)."""
 import sys
 
-from rigdoctor import selftest
-from rigdoctor.health import Check, HealthReport, Status
+from setup_ready import selftest
+from setup_ready.health import Check, HealthReport, Status
 
 
 def test_available_tests_target_the_given_interpreter():

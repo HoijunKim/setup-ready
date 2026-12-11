@@ -1,8 +1,8 @@
 """Tests for the external-interpreter probe (pure; canned runner output, no subprocess)."""
 import json
 
-from rigdoctor import envprobe
-from rigdoctor.health import Status, check_dependencies
+from setup_ready import envprobe
+from setup_ready.health import Status, check_dependencies
 
 
 def _probe_stdout(version=(3, 12, 3), torch_installed=True, cuda=True):

@@ -1,9 +1,9 @@
-"""Desktop GUI (PySide6) for ``rigdoctor`` - a view + remediation shell over the engine.
+"""Desktop GUI (PySide6) for ``setup-ready`` - a view + remediation shell over the engine.
 
 The health checks are not reimplemented: ``doctor.build_local_report()`` returns the same
 ``HealthReport`` the CLI renders. This module turns it into a multi-pane Qt window, offers
-per-check remediation actions (from :mod:`rigdoctor.remedies`), and speaks Korean or English
-(from :mod:`rigdoctor.i18n`).
+per-check remediation actions (from :mod:`setup_ready.remedies`), and speaks Korean or English
+(from :mod:`setup_ready.i18n`).
 
 The pure view-model helpers (STATUS_COLOR / report_rows / feature_badges / verdict_key / ...)
 do NOT import PySide6, so they are unit-testable without a display; the Qt classes are defined
@@ -122,7 +122,7 @@ def fix_plan(report):
     if blocked:
         parts.append("Blocked (no wheel for this Python):\n  " + "\n  ".join(blocked))
     if "torch" in installable:
-        parts.append("torch: use the CLI  python -m rigdoctor.doctor --install")
+        parts.append("torch: use the CLI  python -m setup_ready.doctor --install")
     return [], "\n\n".join(parts)
 
 
@@ -398,8 +398,8 @@ if _HAVE_QT:
 
         def _run_torch(self):
             """Install torch into the target interpreter with the GPU-appropriate wheel index. The
-            provisioner logic (doctor.detect -> recommended wheel) runs HERE, where rigdoctor is
-            available, and pip installs into the target - so the target env does NOT need rigdoctor."""
+            provisioner logic (doctor.detect -> recommended wheel) runs HERE, where setup-ready is
+            available, and pip installs into the target - so the target env does NOT need setup-ready."""
             from . import doctor
             cmd = list(self.remedy.argv or [])           # [target_py, -m, pip, install, --upgrade, torch]
             if not cmd:
@@ -859,14 +859,14 @@ if _HAVE_QT:
             self._pkg_dialog = None         # the general package-manager dialog (kept referenced)
             self._env_dialog = None         # the environment-lifecycle dialog (kept referenced)
             self._retain = []               # keep finished workers referenced (no mid-finish GC)
-            self._settings = QtCore.QSettings("rigdoctor", "rigdoctor")
+            self._settings = QtCore.QSettings("setup-ready", "setup-ready")
             self.lang = self._settings.value("lang", "ko")
             if self.lang not in i18n.LANGS:
                 self.lang = "ko"
             self._env = envtype.detect_environment()   # where installs land (conda/venv/system)
             self._conda_exe = envtype.find_conda()     # conda path (may be off-PATH), or None
             self._profile = profiles.get(              # use-case lens over the scan + tests
-                QtCore.QSettings("rigdoctor", "rigdoctor").value("ui/profile", profiles.DEFAULT))
+                QtCore.QSettings("setup-ready", "setup-ready").value("ui/profile", profiles.DEFAULT))
             self.resize(1040, 680)
             self.setMinimumSize(900, 600)              # keep both panes usable, never crushed
 
@@ -964,7 +964,7 @@ if _HAVE_QT:
                 _a.setCheckable(True)
                 tgrp.addAction(_a)
                 _a.triggered.connect(lambda _=False, k=_k: self._set_theme(k))
-            _cur = QtCore.QSettings("rigdoctor", "rigdoctor").value("ui/theme", "auto")
+            _cur = QtCore.QSettings("setup-ready", "setup-ready").value("ui/theme", "auto")
             self._theme_acts.get(_cur, self.act_theme_auto).setChecked(True)
 
         def _build_menu(self):
@@ -1056,7 +1056,7 @@ if _HAVE_QT:
 
         def _set_theme(self, mode):
             """Apply a theme override (auto/light/dark), persist it, and repaint the whole view."""
-            QtCore.QSettings("rigdoctor", "rigdoctor").setValue("ui/theme", mode)
+            QtCore.QSettings("setup-ready", "setup-ready").setValue("ui/theme", mode)
             self._theme_acts.get(mode, self.act_theme_auto).setChecked(True)   # keep the menu in sync
             app = QtWidgets.QApplication.instance()
             if app is not None:
@@ -1129,7 +1129,7 @@ if _HAVE_QT:
         def _on_profile_picked(self, _i):
             pid = self.profile_picker.currentData() or profiles.DEFAULT
             self._profile = profiles.get(pid)
-            QtCore.QSettings("rigdoctor", "rigdoctor").setValue("ui/profile", pid)
+            QtCore.QSettings("setup-ready", "setup-ready").setValue("ui/profile", pid)
             self._rerender()                             # re-view: narrow rows + tests to the use case
 
         def _update_target_label(self):
@@ -1238,7 +1238,7 @@ if _HAVE_QT:
             self.log.setReadOnly(True)
             self.log.setStyleSheet("font-family:Consolas,Menlo,monospace; font-size:12px;")
             act_lay.addWidget(self.log)
-            act_lay.addWidget(_log_action_bar(self, self.log, "rigdoctor-log.txt"))
+            act_lay.addWidget(_log_action_bar(self, self.log, "setup-ready-log.txt"))
             split.addWidget(self.activity_box)
             split.setStretchFactor(0, 3)
             split.setStretchFactor(1, 2)
@@ -1905,7 +1905,7 @@ if _HAVE_QT:
             root.addWidget(self.status)
 
             # restore persisted prefs (same QSettings the doctor window uses for its language)
-            st = QtCore.QSettings("rigdoctor", "rigdoctor")
+            st = QtCore.QSettings("setup-ready", "setup-ready")
             self.channels_edit.setText(st.value("pkg/channels", "conda-forge", str))
             self.force_pip.setChecked(st.value("pkg/force_pip", False, bool))
             self.dry_run.setChecked(st.value("pkg/dry_run", True, bool))
@@ -2091,7 +2091,7 @@ if _HAVE_QT:
             self.log.setStyleSheet("font-family:Consolas,Menlo,monospace; font-size:12px;")
             self.log.setMaximumHeight(150)
             root.addWidget(self.log)
-            root.addWidget(_log_action_bar(self, self.log, "rigdoctor-packages-log.txt"))
+            root.addWidget(_log_action_bar(self, self.log, "setup-ready-packages-log.txt"))
 
         def _python(self):
             return self.env_combo.currentData() or sys.executable
@@ -2109,7 +2109,7 @@ if _HAVE_QT:
             return t.backend
 
         def _save_prefs(self):
-            st = QtCore.QSettings("rigdoctor", "rigdoctor")
+            st = QtCore.QSettings("setup-ready", "setup-ready")
             st.setValue("pkg/channels", self.channels_edit.text())
             st.setValue("pkg/force_pip", self.force_pip.isChecked())
             st.setValue("pkg/dry_run", self.dry_run.isChecked())
@@ -2749,7 +2749,7 @@ if _HAVE_QT:
             self.log.setStyleSheet("font-family:Consolas,Menlo,monospace; font-size:12px;")
             self.log.setMaximumHeight(180)
             root.addWidget(self.log, 1)
-            root.addWidget(_log_action_bar(self, self.log, "rigdoctor-environments-log.txt"))
+            root.addWidget(_log_action_bar(self, self.log, "setup-ready-environments-log.txt"))
 
         # _populate_envs and _chan_list are inherited from _WorkerDialogMixin (Task 12).
         def _source_target(self):
@@ -3379,7 +3379,7 @@ if _HAVE_QT:
         otherwise follow the OS color scheme (Qt 6.5+), falling back to window luminance. Read from
         styleHints (OS-level), NOT our overridden palette, so re-applying is stable."""
         from . import theme
-        override = QtCore.QSettings("rigdoctor", "rigdoctor").value("ui/theme", "auto")
+        override = QtCore.QSettings("setup-ready", "setup-ready").value("ui/theme", "auto")
         if override in ("light", "dark"):
             return override
         try:
@@ -3463,7 +3463,7 @@ def main(argv=None):
     entering the event loop or starting a scan - a headless smoke test that a frozen bundle
     can actually load Qt/shiboken and construct its UI (used by the release build's CI)."""
     if not _HAVE_QT:
-        print("the doctor GUI needs PySide6: pip install 'rigdoctor[gui]'", file=sys.stderr)
+        print("the doctor GUI needs PySide6: pip install 'setup-ready[gui]'", file=sys.stderr)
         return 1
     args = sys.argv[1:] if argv is None else list(argv)
     self_check = "--self-check" in args

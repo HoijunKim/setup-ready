@@ -1,4 +1,4 @@
-# rigdoctor
+# setup-ready
 
 A flutter-doctor-style health check for Python machine-learning workstations, with a
 desktop GUI. It answers whether this machine can record, label and train *right now*,
@@ -32,24 +32,24 @@ pip install -e .                 # CLI only (stdlib, no dependencies)
 
 ```bash
 # health check (default action)
-rigdoctor                        # detect + report, no changes
-rigdoctor --probe                # also open the webcam / --port serial device
-rigdoctor --fix                  # pip-install missing feature dependencies (opt-in)
-rigdoctor --json                 # machine-readable report
-rigdoctor --strict               # non-zero exit on warnings too
-rigdoctor --only devices workspace
+setup-ready                        # detect + report, no changes
+setup-ready --probe                # also open the webcam / --port serial device
+setup-ready --fix                  # pip-install missing feature dependencies (opt-in)
+setup-ready --json                 # machine-readable report
+setup-ready --strict               # non-zero exit on warnings too
+setup-ready --only devices workspace
 
 # PyTorch provisioning
-rigdoctor --install -y           # install the recommended torch wheel
-rigdoctor --use-ltt              # let light-the-torch pick the wheel
-rigdoctor --backend cu128        # force a channel
-rigdoctor --verify               # confirm an install with a real GPU matmul
+setup-ready --install -y           # install the recommended torch wheel
+setup-ready --use-ltt              # let light-the-torch pick the wheel
+setup-ready --backend cu128        # force a channel
+setup-ready --verify               # confirm an install with a real GPU matmul
 
 # desktop GUI
-rigdoctor-gui                    # or: rigdoctor --gui
+setup-ready-gui                    # or: setup-ready --gui
 ```
 
-`python -m rigdoctor` works the same as `rigdoctor`.
+`python -m setup_ready` works the same as `setup-ready`.
 
 ## Standalone binary
 
@@ -61,8 +61,8 @@ run against a detected interpreter or the one given with `--python`.
 
 ```bash
 pip install -e ".[build,gui]"
-python scripts/build_exe.py --all            # dist/rigdoctor[.exe], dist/rigdoctor-gui[.exe]
-./dist/rigdoctor --python /path/to/python    # check a specific interpreter
+python scripts/build_exe.py --all            # dist/setup-ready[.exe], dist/setup-ready-gui[.exe]
+./dist/setup-ready --python /path/to/python    # check a specific interpreter
 ```
 
 CI (`.github/workflows/ci.yml`) runs the tests on Windows and Linux for Python 3.10 to 3.13,
@@ -81,7 +81,7 @@ never touch the real settings store.
 
 ## Status
 
-Private, pre-release. rigdoctor was extracted from the kinelabel research repository
+Private, pre-release. setup-ready was extracted from the kinelabel research repository
 (commit recorded in `.extracted_from`). Its program identity is renamed, but some checks
 still target the kinelabel pipeline. These are the decoupling work before a public release:
 

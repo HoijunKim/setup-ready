@@ -1,4 +1,4 @@
-"""rigdoctor: environment provisioner / GPU doctor.
+"""setup-ready: environment provisioner / GPU doctor.
 
 Detects the host (OS, architecture, NVIDIA GPU, driver, existing torch),
 plans the *minimal correct* action to get a working PyTorch build, and can
@@ -23,12 +23,12 @@ This module is intentionally stdlib-only so it runs in a bare environment
 *before* torch/numpy are installed. ``torch`` is imported lazily.
 
 CLI:
-    python -m rigdoctor.doctor                 # detect + plan + report (safe, no changes)
-    python -m rigdoctor.doctor --json          # machine-readable report
-    python -m rigdoctor.doctor --install --yes # install the recommended torch wheel
-    python -m rigdoctor.doctor --use-ltt       # install via light-the-torch (auto-detect)
-    python -m rigdoctor.doctor --verify        # verify an existing torch GPU install
-    python -m rigdoctor.doctor --system-cuda --elevate   # opt-in system CUDA toolkit (admin)
+    python -m setup_ready.doctor                 # detect + plan + report (safe, no changes)
+    python -m setup_ready.doctor --json          # machine-readable report
+    python -m setup_ready.doctor --install --yes # install the recommended torch wheel
+    python -m setup_ready.doctor --use-ltt       # install via light-the-torch (auto-detect)
+    python -m setup_ready.doctor --verify        # verify an existing torch GPU install
+    python -m setup_ready.doctor --system-cuda --elevate   # opt-in system CUDA toolkit (admin)
 """
 from __future__ import annotations
 
@@ -610,12 +610,12 @@ def build_plan(state: dict, packages: list[str], use_ltt: bool = False,
 def _elevate_argv(extra_args: list[str] | None = None) -> list[str]:
     """Args for the elevated relaunch of ``sys.executable``. A frozen binary IS the
     executable, so it re-runs itself with the same args; a normal interpreter must re-run
-    as ``-m rigdoctor.doctor`` (NOT ``sys.argv[0]``, the doctor.py path / console .exe,
+    as ``-m setup_ready.doctor`` (NOT ``sys.argv[0]``, the doctor.py path / console .exe,
     which would run the module as a bare script and crash on ``from . import health``)."""
     if is_frozen():
         args = list(sys.argv[1:])
     else:
-        args = ["-m", "rigdoctor.doctor", *sys.argv[1:]]
+        args = ["-m", "setup_ready.doctor", *sys.argv[1:]]
     if extra_args:
         args += extra_args
     return args
@@ -729,7 +729,7 @@ def render_report(state: dict, plan: Plan) -> str:
     osi, gpu, t, rec = state["os"], state["gpu"], state["torch"], state["recommended"]
     L = []
     L.append("=" * 64)
-    L.append("rigdoctor environment doctor")
+    L.append("setup-ready environment doctor")
     L.append("=" * 64)
     L.append(f"OS            : {osi['system']} {osi['release']} ({osi['machine']})")
     if osi["distro_family"]:
@@ -774,7 +774,7 @@ def render_report(state: dict, plan: Plan) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="python -m rigdoctor.doctor",
+        prog="python -m setup_ready.doctor",
         description="Full-system health check (default), plus a PyTorch "
                     "provisioner that picks the right CUDA wheel for this machine. "
                     "With no provisioning flag it runs the health check.")

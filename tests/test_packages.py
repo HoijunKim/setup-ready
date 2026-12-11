@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from rigdoctor import envtype, packages
+from setup_ready import envtype, packages
 
 
 def test_pip_argv_builders():
@@ -219,7 +219,7 @@ def test_venv_create_argv():
 
 
 def test_conda_create_argv_pins_python_and_channels():
-    from rigdoctor import packages
+    from setup_ready import packages
     argv = packages.conda_create_argv("C", name="dev", python="3.12", specs=["pip"])
     assert argv[:3] == ["C", "create", "--name"]
     assert "dev" in argv and "--yes" in argv and "--json" in argv
@@ -228,13 +228,13 @@ def test_conda_create_argv_pins_python_and_channels():
 
 
 def test_conda_create_argv_prefix_flag():
-    from rigdoctor import packages
+    from setup_ready import packages
     argv = packages.conda_create_argv("C", prefix="/p", python="3.11")
     assert "--prefix" in argv and "/p" in argv and "--name" not in argv
 
 
 def test_conda_create_argv_clone_short_circuits():
-    from rigdoctor import packages
+    from setup_ready import packages
     argv = packages.conda_create_argv("C", name="copy", clone="src",
                                       python="3.12", specs=["pip"], channels=("x",))
     assert argv == ["C", "create", "--name", "copy", "--yes", "--json", "--clone", "src"]
@@ -283,7 +283,7 @@ def test_conda_clean_and_run_pip_argv():
 
 
 def test_conda_env_remove_argv():
-    from rigdoctor import packages
+    from setup_ready import packages
     argv = packages.conda_env_remove_argv("C", name="dev")
     assert argv[:3] == ["C", "env", "remove"]          # `env remove`, not `remove`
     assert "--name" in argv and "dev" in argv and "--yes" in argv and "--json" in argv
@@ -292,7 +292,7 @@ def test_conda_env_remove_argv():
 
 
 def test_conda_env_export_argv():
-    from rigdoctor import packages
+    from setup_ready import packages
     argv = packages.conda_env_export_argv("C", name="dev")
     assert argv[:3] == ["C", "env", "export"]
     assert "--name" in argv and "dev" in argv
@@ -363,7 +363,7 @@ def test_parse_conda_dry_run_and_search():
 
 
 def test_conda_env_create_file_argv():
-    from rigdoctor import packages
+    from setup_ready import packages
     a = packages.conda_env_create_file_argv("C", "/e.yml")
     assert a == ["C", "env", "create", "--file", "/e.yml"]   # no -n/-p: YAML names it
     b = packages.conda_env_create_file_argv("C", "/e.yml", name="dev")
@@ -371,7 +371,7 @@ def test_conda_env_create_file_argv():
 
 
 def test_conda_env_update_argv_prune_off_by_default():
-    from rigdoctor import packages
+    from setup_ready import packages
     a = packages.conda_env_update_argv("C", "/e.yml", name="dev")
     assert a[:5] == ["C", "env", "update", "--file", "/e.yml"]
     assert "--name" in a and "dev" in a and "--prune" not in a   # default: NOT destructive
@@ -380,7 +380,7 @@ def test_conda_env_update_argv_prune_off_by_default():
 
 
 def test_extract_yaml_body_drops_echo_and_banner():
-    from rigdoctor import packages
+    from setup_ready import packages
     # the REAL PkgWorker stream: "$ <cmd>" echo, then a conda ToS/banner line, THEN the YAML
     raw = ("$ /opt/conda/bin/conda env export --name dev --no-builds\n"
            "Collecting package metadata (repodata.json): done\n"
@@ -397,7 +397,7 @@ def test_extract_yaml_body_drops_echo_and_banner():
 
 
 def test_extract_freeze_body_keeps_only_requirements():
-    from rigdoctor import packages
+    from setup_ready import packages
     raw = ("$ /src/py -m pip freeze\n"
            "[notice] A new release of pip is available\n"
            "numpy==2.5\n"

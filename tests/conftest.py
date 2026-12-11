@@ -10,7 +10,7 @@ import pytest
 def _isolate_qsettings(tmp_path_factory):
     """Redirect QtCore.QSettings to a throwaway INI directory before any dialog is constructed,
     so no test can read or write the developer's real machine settings (the Windows registry
-    at HKEY_CURRENT_USER\\Software\\rigdoctor\\rigdoctor). Covers the doctor's persisted "lang" key
+    at HKEY_CURRENT_USER\\Software\\setup-ready\\setup-ready). Covers the doctor's persisted "lang" key
     and the Task-8 package-manager prefs ("pkg/channels", "pkg/force_pip", "pkg/dry_run").
 
     QSettings(organization, application) - the 2-arg form used throughout doctor_gui.py and the
@@ -48,7 +48,7 @@ def _isolate_qsettings(tmp_path_factory):
 
     # Canary: fail fast (at session start, not mid-suite) if a future Qt/binding change makes
     # the redirect silently stop working - a fixture that fails to redirect is worse than none.
-    sandboxed = QtCore.QSettings("rigdoctor", "rigdoctor")
+    sandboxed = QtCore.QSettings("setup-ready", "setup-ready")
     fname = sandboxed.fileName().replace("\\", "/").lower()
     assert fname.startswith(d.replace("\\", "/").lower()), (
         f"QSettings redirect did not take effect: fileName()={sandboxed.fileName()!r} "
@@ -75,7 +75,7 @@ def _reset_qsettings(_isolate_qsettings):
         except Exception:
             yield
             return
-    s = QtCore.QSettings("rigdoctor", "rigdoctor")
+    s = QtCore.QSettings("setup-ready", "setup-ready")
     s.clear()
     s.sync()
     yield

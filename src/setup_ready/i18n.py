@@ -11,7 +11,7 @@ from __future__ import annotations
 LANGS = ("en", "ko")
 
 STRINGS = {
-    "app.title": {"en": "rigdoctor", "ko": "rigdoctor"},
+    "app.title": {"en": "setup-ready", "ko": "setup-ready"},
     "menu.file": {"en": "File", "ko": "파일"},
     "menu.view": {"en": "View", "ko": "보기"},
     "menu.theme": {"en": "Theme", "ko": "테마"},
@@ -289,9 +289,9 @@ STRINGS = {
                            "ko": "터미널에서 실행하세요 (패키지 관리자 필요)."},
     "export.failed": {"en": "Export failed", "ko": "내보내기 실패"},
     "export.done": {"en": "exported {path}", "ko": "내보냄: {path}"},
-    "about.text": {"en": "rigdoctor - system health check + remediation\n\n"
+    "about.text": {"en": "setup-ready - system health check + remediation\n\n"
                          "Made by Hoijun Kim\n© 2026 Hoijun Kim. All rights reserved.",
-                   "ko": "rigdoctor - 시스템 상태 점검 + 조치\n\n"
+                   "ko": "setup-ready - 시스템 상태 점검 + 조치\n\n"
                          "제작: Hoijun Kim\n© 2026 Hoijun Kim. All rights reserved."},
     "app.credit": {"en": "© 2026 Hoijun Kim", "ko": "© 2026 Hoijun Kim"},
 

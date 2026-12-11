@@ -142,9 +142,9 @@ def remedies_for(check, report, system=None, python_exe=None, py_version=None,
             and any(frag in check.detail for frag in _TORCH_REINSTALL_HELPS)
             and not (torch_ceiling and pyver > torch_ceiling)):
         # Install torch straight INTO the target interpreter with pip; the runner appends the
-        # GPU-appropriate --index-url (from the provisioner's detect(), which runs where rigdoctor
-        # IS - the app/dev env). Do NOT run `-m rigdoctor.doctor` in the target: the target env
-        # (an arbitrary picked conda env) generally does not have rigdoctor installed.
+        # GPU-appropriate --index-url (from the provisioner's detect(), which runs where setup-ready
+        # IS - the app/dev env). Do NOT run `-m setup_ready.doctor` in the target: the target env
+        # (an arbitrary picked conda env) generally does not have setup-ready installed.
         out.append(Remedy("torch", TORCH, "remedy.install_torch",
                           argv=[py, "-m", "pip", "install", "--upgrade", "torch"]))
 

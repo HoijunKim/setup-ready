@@ -3,7 +3,7 @@
 Answers one question: *can this machine record a session, auto-label it, and train a
 model right now - and if not, what is wrong and how do I fix it?*
 
-The torch/CUDA provisioning lives in :mod:`rigdoctor.doctor`; this module owns every
+The torch/CUDA provisioning lives in :mod:`setup_ready.doctor`; this module owns every
 other check and the report model. It is intentionally near-stdlib (only the checked
 libraries are imported, lazily and guarded) so the doctor runs in a bare environment
 *before* the pipeline's dependencies are installed.
@@ -827,7 +827,7 @@ def _probe_videowriter():  # pragma: no cover - depends on the opencv/ffmpeg bui
     import cv2
     import numpy as np
     path = os.path.join(tempfile.gettempdir(),
-                        f"rigdoctor_vwprobe_{os.getpid()}.mp4")
+                        f"setup_ready_vwprobe_{os.getpid()}.mp4")
     try:
         vw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), 30.0, (64, 64))
         opened = bool(vw.isOpened())
@@ -1124,7 +1124,7 @@ def missing_fix_dists(report: HealthReport, py=None,
 def render_report(report: HealthReport) -> str:
     L: list[str] = []
     L.append("=" * 68)
-    L.append("rigdoctor - system health")
+    L.append("setup-ready - system health")
     L.append("=" * 68)
 
     by_cat: dict[str, list[Check]] = {}

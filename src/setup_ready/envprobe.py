@@ -1,11 +1,11 @@
 """Probe an *external* Python interpreter for the kinelabel pipeline's readiness.
 
-A PyInstaller-frozen ``rigdoctor`` embeds its own Python and libraries, so its
+A PyInstaller-frozen ``setup-ready`` embeds its own Python and libraries, so its
 local imports describe the *bundle*, not the machine. The dependency / torch checks are
 really about an interpreter that would run the kinelabel Python pipeline, which is
 external to the binary. This module finds such an interpreter and probes it in a
-subprocess, returning data shaped for :mod:`rigdoctor.health` and
-:func:`rigdoctor.doctor.torch_checks` so those checks work unchanged against the target.
+subprocess, returning data shaped for :mod:`setup_ready.health` and
+:func:`setup_ready.doctor.torch_checks` so those checks work unchanged against the target.
 
 Host / device checks (OS, GPU driver, webcam, serial, disk) stay native in the binary and
 do not use this module.
@@ -40,9 +40,9 @@ PROBE_DISTS = [
     ("torch", "torch"), ("streamlit", "streamlit"),
 ]
 
-_MARKER = "RIGDOCTOR_PROBE:"
+_MARKER = "SETUP_READY_PROBE:"
 
-# Self-contained script run INSIDE the target interpreter (which does not have rigdoctor
+# Self-contained script run INSIDE the target interpreter (which does not have setup-ready
 # installed). Mirrors health.probe_dep + doctor.detect_torch, emitting one JSON line.
 PROBE_SRC = r'''
 import importlib, importlib.util, json, sys
@@ -132,7 +132,7 @@ r = {"ok": True, "version": list(sys.version_info[:3]), "executable": sys.execut
      "numpy_abi": numpy_abi()}
 # leading newline so a target that printed a partial (non-newline-terminated) line at
 # startup cannot fuse onto the marker line
-sys.stdout.write("\nRIGDOCTOR_PROBE:" + json.dumps(r) + "\n")
+sys.stdout.write("\nSETUP_READY_PROBE:" + json.dumps(r) + "\n")
 '''
 
 

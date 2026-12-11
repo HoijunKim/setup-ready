@@ -2,8 +2,8 @@
 import json
 import sys
 
-from rigdoctor import doctor
-from rigdoctor.health import Status
+from setup_ready import doctor
+from setup_ready.health import Status
 
 
 def test_version_tuple():
@@ -83,11 +83,11 @@ def test_select_wheel_gpu_present_unknown_cuda_reason():
 
 
 def test_elevate_argv_reruns_as_module(monkeypatch):
-    # the elevated relaunch must use -m rigdoctor.doctor, not the doctor.py script path
+    # the elevated relaunch must use -m setup_ready.doctor, not the doctor.py script path
     monkeypatch.setattr(doctor.sys, "argv",
-                        [r"C:\x\src\rigdoctor\doctor.py", "--system-cuda", "--elevate"])
+                        [r"C:\x\src\setup_ready\doctor.py", "--system-cuda", "--elevate"])
     argv = doctor._elevate_argv()
-    assert argv[:2] == ["-m", "rigdoctor.doctor"]
+    assert argv[:2] == ["-m", "setup_ready.doctor"]
     assert "--system-cuda" in argv
     assert not any(a.endswith("doctor.py") for a in argv)
 
@@ -223,7 +223,7 @@ def test_render_report_smoke():
     state = doctor.detect()
     plan = doctor.build_plan(state, ["torch"])
     text = doctor.render_report(state, plan)
-    assert "rigdoctor environment doctor" in text
+    assert "setup-ready environment doctor" in text
     assert "recommendation" in text
 
 
@@ -556,7 +556,7 @@ def test_delegated_report_includes_target_accelerators(monkeypatch):
     # accelerators, so a frozen scan shows the same accelerators row (+ install hint) as the local
     # report and stays consistent with the accelerator self-test. It must target the external
     # interpreter, never sys.executable (the frozen app).
-    from rigdoctor.health import Check
+    from setup_ready.health import Check
     called = {}
     monkeypatch.setattr(doctor, "detect", lambda: {"os": {}})
     monkeypatch.setattr(doctor, "torch_checks", lambda state: [])
@@ -608,7 +608,7 @@ def test_verify_target_from_probe(monkeypatch):
 
 def test_run_fix_uses_target_python_version(monkeypatch):
     import types
-    from rigdoctor.health import Check, HealthReport
+    from setup_ready.health import Check, HealthReport
     calls = []
     monkeypatch.setattr(doctor.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
     rep = HealthReport()
@@ -623,13 +623,13 @@ def test_run_fix_uses_target_python_version(monkeypatch):
 def test_elevate_argv_frozen_reruns_binary(monkeypatch):
     monkeypatch.setattr(doctor, "is_frozen", lambda: True)
     monkeypatch.setattr(doctor.sys, "argv",
-                        ["/dist/rigdoctor.exe", "--system-cuda", "--elevate"])
+                        ["/dist/setup-ready.exe", "--system-cuda", "--elevate"])
     assert doctor._elevate_argv() == ["--system-cuda", "--elevate"]   # no -m; re-runs the exe
 
 
 def test_run_fix_no_target_python_refuses(monkeypatch):
     import types
-    from rigdoctor.health import HealthReport
+    from setup_ready.health import HealthReport
     calls = []
     monkeypatch.setattr(doctor.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
     doctor._run_fix(types.SimpleNamespace(fix=True, yes=True, dry_run=False),
@@ -639,7 +639,7 @@ def test_run_fix_no_target_python_refuses(monkeypatch):
 
 def test_run_fix_dry_run_does_not_install(monkeypatch):
     import types
-    from rigdoctor.health import Check, HealthReport
+    from setup_ready.health import Check, HealthReport
     calls = []
     monkeypatch.setattr(doctor.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
     rep = HealthReport()

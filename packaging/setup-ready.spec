@@ -1,6 +1,6 @@
-# PyInstaller spec for the standalone rigdoctor binary (onefile, per-OS).
+# PyInstaller spec for the standalone setup-ready binary (onefile, per-OS).
 #
-#   pyinstaller packaging/rigdoctor.spec        # or: python scripts/build_exe.py
+#   pyinstaller packaging/setup-ready.spec        # or: python scripts/build_exe.py
 #
 # Bundles opencv (cv2) + pyserial as hardware tools for the native device checks. Does NOT
 # bundle numpy/scipy/torch/mediapipe/etc - those are what the doctor CHECKS on the target
@@ -32,7 +32,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="rigdoctor",
+    name="setup-ready",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -41,5 +41,5 @@ exe = EXE(
     runtime_tmpdir=None,
     console=True,
     disable_windowed_traceback=False,
-    icon=os.path.join(SPECPATH, "rigdoctor.ico"),   # the app-logo .exe icon (make_icon.py)
+    icon=os.path.join(SPECPATH, "setup-ready.ico"),   # the app-logo .exe icon (make_icon.py)
 )

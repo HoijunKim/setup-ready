@@ -1,6 +1,6 @@
 """Pure view-model + helper tests for the doctor GUI module.
 
-These exercise only subprocess/Qt-free functions in ``rigdoctor.doctor_gui`` (report rows,
+These exercise only subprocess/Qt-free functions in ``setup_ready.doctor_gui`` (report rows,
 badges, verdict, atomic write, venv rmtree, fix plan), so they run WITHOUT the [gui] extra
 installed. The offscreen Qt smoke tests that need PySide6 live in test_doctor_gui.py, which
 skips as a whole when PySide6 is absent.
@@ -9,8 +9,8 @@ import os
 
 import pytest
 
-from rigdoctor import doctor_gui
-from rigdoctor.health import Check, HealthReport, Status
+from setup_ready import doctor_gui
+from setup_ready.health import Check, HealthReport, Status
 
 
 def _report():

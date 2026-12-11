@@ -2,7 +2,7 @@
 import subprocess
 import sys
 
-from rigdoctor import winproc
+from setup_ready import winproc
 
 
 def test_no_window_kwargs_platform():
@@ -26,7 +26,7 @@ def test_no_window_kwargs_ors_extra_flags():
 def test_env_default_runner_passes_no_window(monkeypatch):
     # the real call site (envprobe._default_runner, used by the frozen GUI's scan) must forward
     # the no-window flag so a windowed binary does not flash a console for each interpreter probe.
-    from rigdoctor import envprobe
+    from setup_ready import envprobe
 
     captured = {}
 

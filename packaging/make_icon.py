@@ -6,7 +6,7 @@ spec passes ``icon=``. This renders the same accent ECG-pulse logo to a multi-re
 binary carries the real app icon, not PyInstaller's default.
 
 Run in an env with PySide6 + Pillow (the dev .venv):  python packaging/make_icon.py
-Commits packaging/rigdoctor.ico, which both specs reference.
+Commits packaging/setup-ready.ico, which both specs reference.
 """
 import io
 import os
@@ -21,7 +21,7 @@ from PIL import Image                                    # noqa: E402
 from PySide6 import QtCore, QtGui                        # noqa: E402
 from PySide6.QtSvg import QSvgRenderer                   # noqa: E402
 
-from rigdoctor import icons, theme                       # noqa: E402
+from setup_ready import icons, theme                       # noqa: E402
 
 SIZE = 256
 ICO_SIZES = [(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
@@ -47,8 +47,8 @@ def main():
     if QtGui.QGuiApplication.instance() is None:
         QtGui.QGuiApplication([])                         # QImage/QPainter need an application
     pil = Image.open(io.BytesIO(render_png_bytes(SIZE)))
-    ico_path = os.path.join(HERE, "rigdoctor.ico")
-    png_path = os.path.join(HERE, "rigdoctor.png")
+    ico_path = os.path.join(HERE, "setup-ready.ico")
+    png_path = os.path.join(HERE, "setup-ready.png")
     pil.save(ico_path, format="ICO", sizes=ICO_SIZES)    # multi-resolution Windows icon
     pil.save(png_path)                                    # 256px PNG (for docs / a future .icns)
     print(f"wrote {ico_path} ({os.path.getsize(ico_path)} bytes) + {png_path}")

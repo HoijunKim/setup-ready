@@ -1,8 +1,8 @@
 """Tests for the full-system health check (pure logic; no hardware, no real installs)."""
 import pytest
 
-from rigdoctor import health
-from rigdoctor.health import Check, Status, HealthReport, DepInfo
+from setup_ready import health
+from setup_ready.health import Check, Status, HealthReport, DepInfo
 
 
 def test_environment_check_is_opt_in():
@@ -15,7 +15,7 @@ def test_environment_check_is_opt_in():
 
 
 def test_build_local_report_includes_environment():
-    from rigdoctor import doctor
+    from setup_ready import doctor
     rep = doctor.build_local_report(only={"system"})       # local path: running interp IS target
     assert any(c.name == "environment" for c in rep.checks)
 
@@ -550,7 +550,7 @@ def test_run_health_workspace(tmp_path):
 def test_render_report_is_ascii_and_smoke():
     rep = health.run_health(only={"system"}, prober=ALL_PRESENT)
     text = health.render_report(rep)
-    assert "rigdoctor - system health" in text
+    assert "setup-ready - system health" in text
     assert text.isascii()                    # never crashes a legacy codepage
 
 
