@@ -1,0 +1,144 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    # Cross-OS + version matrix: this is a Windows-first tool built around the 3.13/mediapipe
+    # dead end, so Windows path handling, subprocess, atomic writes and the 3.13 detection MUST
+    # be exercised in CI - not only on the maintainer's box. [gui] is installed so the ~160
+    # offscreen Qt tests actually run (they self-skip only when PySide6 is truly absent).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen        # PySide6 widgets build headless, no display server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: System libs for headless Qt (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libglib2.0-0
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,gui]"
+
+      - name: Run tests
+        run: python -m pytest -q
+
+  build-smoke:
+    # Fast spec guard: build + smoke both binaries on ONE OS for every PR / main push, so a broken
+    # PyInstaller spec (or a frozen-import regression) is caught HERE instead of on release day when
+    # the tag-gated 3-OS `build` job runs for the first time. Not on tags (the full `build` covers it).
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System libs for headless Qt (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libglib2.0-0
+      - name: Install build deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[build,gui]"
+      - name: Build binaries (console doctor + desktop GUI)
+        run: python scripts/build_exe.py --all
+      - name: Smoke both binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          dist/setup-ready --json --only system devices > report.json
+          python -c "import json, sys; d = json.load(open('report.json')); bad = [c for c in d['checks'] if c['name'] in ('webcam', 'serial') and 'not installed' in c['detail']]; sys.exit('bundled cv2/pyserial failed to import: %s' % bad if bad else 0)"
+          dist/setup-ready-gui --self-check
+          echo "console + GUI binaries build and smoke clean"
+
+  build:
+    # binaries are built only on a version tag or a manual run, after tests pass
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: System libs for headless Qt (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libglib2.0-0
+
+      - name: Install build deps
+        # .[build] = pyinstaller + opencv + pyserial (bundled device tools); .[gui] = PySide6
+        # (bundled into the desktop binary). Pinned via pyproject, not hand-listed here.
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[build,gui]"
+
+      - name: Build binaries (console doctor + desktop GUI)
+        run: python scripts/build_exe.py --all
+
+      - name: Smoke test the console binary (JSON + bundled cv2/pyserial import)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=dist/setup-ready
+          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          "$BIN" --json --only system devices > report.json      # own exit code not masked
+          # the reason cv2/pyserial are bundled is the native device checks; a bundle where
+          # they fail to import degrades to "... not installed" - fail the build on that.
+          python -c "import json, sys; d = json.load(open('report.json')); bad = [c for c in d['checks'] if c['name'] in ('webcam', 'serial') and 'not installed' in c['detail']]; sys.exit('bundled cv2/pyserial failed to import: %s' % bad if bad else 0)"
+          echo "console binary emits valid JSON and the bundled device libs import: OK"
+
+      - name: Smoke test the GUI binary (Qt imports, offscreen construct + quit)
+        shell: bash
+        run: |
+          set -euo pipefail
+          GUI=dist/setup-ready-gui
+          [ -f "$GUI.exe" ] && GUI="$GUI.exe"
+          [ -f "$GUI" ] || { echo "GUI binary missing: $GUI"; exit 1; }
+          # --self-check builds the QApplication + main window offscreen then exits 0, so a
+          # bundle that fails to load Qt/shiboken is caught here instead of on a user's desktop.
+          "$GUI" --self-check
+          echo "GUI binary constructs its window headless and exits clean: OK"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-ready-${{ matrix.os }}
+          path: |
+            dist/setup-ready
+            dist/setup-ready.exe
+            dist/setup-ready-gui
+            dist/setup-ready-gui.exe
+          if-no-files-found: error
