@@ -1,0 +1,1243 @@
+"""rigdoctor: environment provisioner / GPU doctor.
+
+Detects the host (OS, architecture, NVIDIA GPU, driver, existing torch),
+plans the *minimal correct* action to get a working PyTorch build, and can
+provision it - choosing the right CUDA wheel for the machine instead of
+installing a system-wide CUDA toolkit.
+
+Design (production-grade, least privilege):
+
+  detect -> plan -> consent / elevate-only-if-needed -> install wheel -> verify -> report
+
+Key facts this module is built on (verified against pytorch.org / NVIDIA docs):
+  * PyTorch CUDA wheels bundle their own CUDA runtime + cuDNN, so the only host
+    requirement for GPU PyTorch is a sufficiently new NVIDIA *driver*. A
+    system CUDA toolkit is NOT needed (only for compiling custom extensions).
+  * ``nvidia-smi`` reports, in its header, the MAXIMUM CUDA version the driver
+    supports - the ceiling for wheel selection, not an installed toolkit.
+  * Auto-replacing GPU drivers is dangerous (forced reboot, wrong branch,
+    black screen). This module detects and instructs; it never swaps a driver
+    silently and only elevates when the user explicitly opts in.
+
+This module is intentionally stdlib-only so it runs in a bare environment
+*before* torch/numpy are installed. ``torch`` is imported lazily.
+
+CLI:
+    python -m rigdoctor.doctor                 # detect + plan + report (safe, no changes)
+    python -m rigdoctor.doctor --json          # machine-readable report
+    python -m rigdoctor.doctor --install --yes # install the recommended torch wheel
+    python -m rigdoctor.doctor --use-ltt       # install via light-the-torch (auto-detect)
+    python -m rigdoctor.doctor --verify        # verify an existing torch GPU install
+    python -m rigdoctor.doctor --system-cuda --elevate   # opt-in system CUDA toolkit (admin)
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import glob
+import importlib.util
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field, asdict
+
+from . import envprobe, health, winproc
+
+WHL_BASE = "https://download.pytorch.org/whl/"
+CPU_INDEX_URL = WHL_BASE + "cpu"
+DEFAULT_PACKAGES = ["torch"]
+
+# (wheel tag, bundled CUDA version) ascending by CUDA version. A given torch
+# release only publishes a subset of these (currently cu126/cu128/cu130); the
+# index still serves older tags for older torch versions, and pip resolves the
+# right torch version for the channel. For the auto path we recommend
+# light-the-torch, which encodes the live driver->wheel mapping.
+KNOWN_CUDA_WHEELS = [
+    ("cu118", (11, 8)),
+    ("cu121", (12, 1)),
+    ("cu124", (12, 4)),
+    ("cu126", (12, 6)),
+    ("cu128", (12, 8)),
+    ("cu130", (13, 0)),
+]
+
+
+# --------------------------------------------------------------------------- #
+# Pure parsing / selection helpers (no subprocess, no hardware - unit tested). #
+# --------------------------------------------------------------------------- #
+
+def version_tuple(text: str) -> tuple[int, int] | None:
+    """Parse '12.8' / '12' / '550.54.14' into a (major, minor) tuple."""
+    if not text:
+        return None
+    m = re.search(r"(\d+)(?:\.(\d+))?", text)
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2) or 0))
+
+
+def parse_nvidia_smi_header(text: str) -> dict:
+    """Extract driver version and the driver's max-supported CUDA from the
+    plain ``nvidia-smi`` header."""
+    driver = re.search(r"Driver Version:\s*([\d.]+)", text or "")
+    cuda = re.search(r"CUDA Version:\s*([\d.]+)", text or "")
+    return {
+        "driver_version": driver.group(1) if driver else None,
+        "cuda_max": cuda.group(1) if cuda else None,
+    }
+
+
+def parse_nvidia_smi_csv(text: str) -> list[dict]:
+    """Parse ``nvidia-smi --query-gpu=name,driver_version,memory.total
+    --format=csv,noheader`` output into a list of GPU dicts."""
+    gpus = []
+    for line in (text or "").strip().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        gpu = {"name": parts[0] if parts else None}
+        if len(parts) > 1:
+            gpu["driver_version"] = parts[1]
+        if len(parts) > 2:
+            gpu["memory_total"] = parts[2]
+        gpus.append(gpu)
+    return gpus
+
+
+def parse_os_release(text: str) -> dict:
+    """Parse /etc/os-release (KEY=VALUE lines, values optionally quoted)."""
+    out = {}
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        out[key.strip()] = val.strip().strip('"').strip("'")
+    return out
+
+
+def distro_family(os_release: dict) -> str | None:
+    """Map an os-release dict to a package-manager family."""
+    ids = []
+    if os_release.get("ID"):
+        ids.append(os_release["ID"].lower())
+    ids += [x.lower() for x in (os_release.get("ID_LIKE", "") or "").split()]
+    for i in ids:
+        if i in ("debian", "ubuntu", "linuxmint", "pop"):
+            return "apt"
+        if i in ("fedora", "rhel", "centos", "rocky", "almalinux"):
+            return "dnf"
+        if i in ("arch", "manjaro", "endeavouros"):
+            return "pacman"
+    return None
+
+
+def select_wheel(system: str, machine: str, has_gpu: bool,
+                 driver_cuda_max: str | None) -> dict:
+    """Choose the PyTorch compute backend for this machine.
+
+    Returns {channel, index_url, reason}. ``index_url=None`` means a plain
+    ``pip install torch`` (macOS: CPU + MPS from PyPI).
+    """
+    system = (system or "").lower()
+    machine = (machine or "").lower()
+
+    if system == "darwin":
+        if machine in ("arm64", "aarch64"):
+            return {"channel": "mps", "index_url": None,
+                    "reason": "macOS on Apple Silicon: CPU + Metal (MPS) backend "
+                              "from the default PyPI build (no CUDA on macOS)."}
+        return {"channel": "cpu", "index_url": None,
+                "reason": "macOS on Intel: CPU-only (no CUDA on macOS)."}
+
+    if not has_gpu:
+        return {"channel": "cpu", "index_url": CPU_INDEX_URL,
+                "reason": "no NVIDIA GPU/driver detected - CPU build."}
+    if not driver_cuda_max:
+        return {"channel": "cpu", "index_url": CPU_INDEX_URL,
+                "reason": "NVIDIA GPU present but its CUDA version is unknown (old driver / "
+                          "nvidia-smi header) - CPU build; update the driver for a CUDA wheel."}
+
+    ceiling = version_tuple(driver_cuda_max)
+    if ceiling is None:
+        return {"channel": "cpu", "index_url": CPU_INDEX_URL,
+                "reason": f"could not parse driver CUDA ceiling '{driver_cuda_max}' - CPU build."}
+
+    best = None
+    for tag, ver in KNOWN_CUDA_WHEELS:  # ascending
+        if ver <= ceiling:
+            best = (tag, ver)
+    if best is None:
+        return {"channel": "cpu", "index_url": CPU_INDEX_URL,
+                "reason": f"driver supports only CUDA {driver_cuda_max}, older than the "
+                          f"oldest supported wheel - CPU build."}
+
+    tag, ver = best
+    return {"channel": tag, "index_url": WHL_BASE + tag,
+            "reason": f"driver supports up to CUDA {driver_cuda_max}; highest "
+                      f"compatible PyTorch wheel = {tag} (CUDA {ver[0]}.{ver[1]})."}
+
+
+def pip_install_command(channel_index_url: str | None, packages: list[str],
+                        python_exe: str | None = None) -> list[str]:
+    """Build the pip command to install the chosen torch build (no admin)."""
+    py = python_exe or sys.executable
+    cmd = [py, "-m", "pip", "install", "--upgrade", *packages]
+    if channel_index_url:
+        cmd += ["--index-url", channel_index_url]
+    return cmd
+
+
+def ltt_install_commands(packages: list[str], python_exe: str | None = None) -> list[list[str]]:
+    """Build the light-the-torch install sequence (auto-detect driver -> wheel)."""
+    py = python_exe or sys.executable
+    return [
+        [py, "-m", "pip", "install", "--upgrade", "light-the-torch"],
+        [py, "-m", "light_the_torch", "install", *packages],
+    ]
+
+
+def nvidia_arch(machine: str | None) -> str:
+    """Map a platform.machine() value to NVIDIA's repo arch token."""
+    m = (machine or "").lower()
+    if m in ("aarch64", "arm64"):
+        return "sbsa"
+    return "x86_64"
+
+
+def nvidia_distro_tag(os_release_id: str | None, version_id: str | None) -> str | None:
+    """Build NVIDIA's CUDA-repo distro path token (e.g. ubuntu2404, rhel9).
+
+    Returns None when the distro/version is unknown, so callers can fall back
+    to a manual, copy-paste command instead of running a malformed URL.
+    """
+    if not os_release_id or not version_id:
+        return None
+    i = os_release_id.lower()
+    v = version_id.strip()
+    if i == "ubuntu":
+        return "ubuntu" + v.replace(".", "")          # 24.04 -> ubuntu2404
+    if i == "debian":
+        return "debian" + v.split(".")[0]             # 12 -> debian12
+    if i == "fedora":
+        return "fedora" + v.split(".")[0]
+    if i in ("rhel", "centos", "rocky", "almalinux"):
+        return "rhel" + v.split(".")[0]               # NVIDIA uses rhelN for these
+    return None
+
+
+def system_cuda_commands(family: str | None, system: str,
+                         distro_tag: str | None = None, arch: str | None = None) -> list[dict]:
+    """Per-OS *system* CUDA toolkit install commands (the discouraged path).
+
+    Returns a list of {command, rationale, needs_admin}. Empty if unsupported.
+    These are surfaced for explicit opt-in only; PyTorch does not need them.
+    On Linux the ``$DISTRO``/``$ARCH`` placeholders are substituted from the
+    detected distro/arch when known; if the distro is unknown the placeholders
+    are left in (the caller runs such a command only as a manual instruction).
+    """
+    system = (system or "").lower()
+    arch = arch or "x86_64"
+    cmds: list[dict] = []
+    if system == "windows":
+        cmds = [{
+            "command": 'winget install -e --id Nvidia.CUDA --silent --override "-s -n"',
+            "rationale": "CUDA toolkit via winget, silent, no auto-reboot.",
+            "needs_admin": True,
+        }]
+    elif system == "linux":
+        if family == "apt":
+            cmds = [{
+                "command": ("wget https://developer.download.nvidia.com/compute/cuda/repos/"
+                            "$DISTRO/$ARCH/cuda-keyring_1.1-1_all.deb && "
+                            "sudo dpkg -i cuda-keyring_1.1-1_all.deb && sudo apt-get update && "
+                            "sudo apt-get install -y cuda-toolkit"),
+                "rationale": "CUDA toolkit via the NVIDIA apt repo.",
+                "needs_admin": True,
+            }]
+        elif family == "dnf":
+            cmds = [{
+                "command": ("sudo dnf config-manager --add-repo https://developer.download."
+                            "nvidia.com/compute/cuda/repos/$DISTRO/$ARCH/cuda-$DISTRO.repo && "
+                            "sudo dnf clean all && sudo dnf install -y cuda-toolkit"),
+                "rationale": "CUDA toolkit via the NVIDIA dnf repo.",
+                "needs_admin": True,
+            }]
+        elif family == "pacman":
+            cmds = [{
+                "command": "sudo pacman -S --needed cuda cudnn",
+                "rationale": "CUDA toolkit + cuDNN from the Arch repos.",
+                "needs_admin": True,
+            }]
+    for c in cmds:
+        cmd = c["command"].replace("$ARCH", arch)
+        if distro_tag:
+            cmd = cmd.replace("$DISTRO", distro_tag)
+        c["command"] = cmd
+    return cmds
+
+
+def driver_install_hint(family: str | None, system: str) -> dict:
+    """The official driver-install command for detect-and-instruct (never auto)."""
+    system = (system or "").lower()
+    if system == "windows":
+        return {"command": "Download the Game Ready / Studio driver from nvidia.com, or: "
+                           "winget install -e --id Nvidia.GeForceGameReadyDriver",
+                "warning": "Community winget manifest; wrong for datacenter/Optimus/vGPU GPUs. "
+                           "Prefer nvidia.com for your exact GPU. A reboot is required."}
+    if system == "linux":
+        if family == "apt":
+            return {"command": "sudo ubuntu-drivers install   # or: sudo apt-get install -y nvidia-open",
+                    "warning": "Prefer ubuntu-drivers under Secure Boot (auto-signs the module). "
+                               "Reboot required; can break X/Wayland if mismatched."}
+        if family == "dnf":
+            return {"command": "sudo dnf install -y nvidia-open   # or: sudo dnf module install nvidia-driver:latest-dkms",
+                    "warning": "open modules require Turing+; Maxwell/Pascal/Volta need the "
+                               "proprietary branch. Reboot required."}
+        if family == "pacman":
+            return {"command": "sudo pacman -S nvidia   # or nvidia-open / nvidia-dkms",
+                    "warning": "Match the driver to your kernel; reboot required."}
+    return {"command": "Install the latest NVIDIA driver from nvidia.com for your GPU.",
+            "warning": "A reboot is required after a driver install."}
+
+
+# --------------------------------------------------------------------------- #
+# Impure detection (subprocess / platform / privilege).                       #
+# --------------------------------------------------------------------------- #
+
+def is_admin() -> bool:
+    """True if the current process is elevated (Windows) or root (POSIX)."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            return False
+    try:
+        return hasattr(os, "geteuid") and os.geteuid() == 0
+    except Exception:
+        return False
+
+
+def find_nvidia_smi() -> str | None:
+    """Locate nvidia-smi on PATH or in known Windows fallback locations."""
+    found = shutil.which("nvidia-smi")
+    if found:
+        return found
+    if os.name == "nt":
+        candidates = [
+            r"C:\Windows\System32\nvidia-smi.exe",
+            r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+        ]
+        for c in candidates:
+            if os.path.exists(c):
+                return c
+        for g in glob.glob(r"C:\Windows\System32\DriverStore\FileRepository\nvdm*\nvidia-smi.exe"):
+            return g
+    return None
+
+
+def _run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
+    try:
+        # child_env() keeps a frozen binary's bundled libs off nvidia-smi's loader path.
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                           env=envprobe.child_env(), **winproc.no_window_kwargs())
+        return p.returncode, p.stdout or "", p.stderr or ""
+    except (OSError, subprocess.SubprocessError) as e:
+        return 127, "", str(e)
+
+
+def detect_gpu() -> dict:
+    """Detect NVIDIA GPU presence, driver version and the driver's max CUDA."""
+    smi = find_nvidia_smi()
+    info = {"has_gpu": False, "nvidia_smi": smi, "driver_version": None,
+            "cuda_max": None, "gpus": []}
+    if not smi:
+        return info
+    rc, out, _ = _run([smi])
+    if rc == 0 and out:
+        header = parse_nvidia_smi_header(out)
+        info.update(driver_version=header["driver_version"], cuda_max=header["cuda_max"])
+    rc2, out2, _ = _run([smi, "--query-gpu=name,driver_version,memory.total",
+                         "--format=csv,noheader"])
+    if rc2 == 0:
+        info["gpus"] = parse_nvidia_smi_csv(out2)
+    info["has_gpu"] = bool(info["gpus"]) or rc == 0
+    return info
+
+
+def detect_os() -> dict:
+    info = {
+        "system": platform.system(),
+        "release": platform.release(),
+        "machine": platform.machine(),
+        "python": platform.python_version(),
+        "python_exe": sys.executable,
+        "is_admin": is_admin(),
+        "distro_family": None,
+        "os_release_id": None,
+        "os_release_version": None,
+    }
+    if info["system"] == "Linux":
+        for path in ("/etc/os-release", "/usr/lib/os-release"):
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    osr = parse_os_release(fh.read())
+                info["distro_family"] = distro_family(osr)
+                info["os_release_id"] = osr.get("ID")
+                info["os_release_version"] = osr.get("VERSION_ID")
+                break
+            except OSError:
+                continue
+    return info
+
+
+def _torch_on_disk() -> bool:
+    """True if torch is installed (present on disk), even if importing it fails.
+    find_spec locates the package without executing its (possibly broken) __init__."""
+    try:
+        return importlib.util.find_spec("torch") is not None
+    except Exception:
+        return False
+
+
+def detect_torch() -> dict:
+    """Lazily import torch and report its build / CUDA status."""
+    if not _torch_on_disk():
+        return {"installed": False}
+    try:
+        import torch
+    except Exception as e:  # present but broken: DLL-load ImportError, WinError 126, ABI...
+        return {"installed": True, "import_error": str(e)}
+    info = {
+        "installed": True,
+        "version": getattr(torch, "__version__", None),
+        "version_cuda": getattr(getattr(torch, "version", None), "cuda", None),
+        "cuda_available": False,
+        "device_count": 0,
+        "device_name": None,
+        "mps_available": False,
+    }
+    try:
+        info["cuda_available"] = bool(torch.cuda.is_available())
+        if info["cuda_available"]:
+            info["device_count"] = int(torch.cuda.device_count())
+            info["device_name"] = torch.cuda.get_device_name(0)
+    except Exception as e:  # pragma: no cover - driver/runtime edge
+        info["cuda_error"] = str(e)
+    try:
+        info["mps_available"] = bool(torch.backends.mps.is_available())
+    except Exception:
+        pass
+    return info
+
+
+def detect() -> dict:
+    """Full machine detection: OS, GPU/driver, existing torch, chosen wheel."""
+    osi = detect_os()
+    gpu = detect_gpu()
+    torchi = detect_torch()
+    wheel = select_wheel(osi["system"], osi["machine"], gpu["has_gpu"], gpu["cuda_max"])
+    return {"os": osi, "gpu": gpu, "torch": torchi, "recommended": wheel}
+
+
+# --------------------------------------------------------------------------- #
+# Verification.                                                                #
+# --------------------------------------------------------------------------- #
+
+def verify_torch() -> dict:
+    """Import torch and run a real GPU (or MPS) matmul to confirm the build."""
+    if not _torch_on_disk():
+        return {"ok": False, "installed": False,
+                "message": "torch is not installed; run with --install first."}
+    try:
+        import torch
+    except Exception as e:  # present but broken: DLL-load ImportError, WinError 126, ABI...
+        return {"ok": False, "installed": True, "import_error": str(e),
+                "message": f"torch is installed but fails to import: {e}"}
+
+    out = {
+        "installed": True,
+        "version": getattr(torch, "__version__", None),
+        "version_cuda": getattr(getattr(torch, "version", None), "cuda", None),
+        "cuda_available": False,
+        "mps_available": False,
+        "ok": False,
+    }
+    try:
+        out["cuda_available"] = bool(torch.cuda.is_available())
+    except Exception as e:
+        out["cuda_error"] = str(e)
+    try:
+        out["mps_available"] = bool(torch.backends.mps.is_available())
+    except Exception:
+        pass
+
+    device = None
+    if out["cuda_available"]:
+        if out["version_cuda"] is None:
+            out["message"] = ("torch.cuda.is_available() is True but torch.version.cuda is "
+                              "None - a CPU-only wheel is installed. Reinstall a CUDA wheel.")
+            return out
+        device = "cuda"
+    elif out["mps_available"]:
+        device = "mps"
+
+    if device is None:
+        out["ok"] = out["version_cuda"] is None  # a clean CPU build is "ok" if no GPU
+        out["device"] = "cpu"
+        out["message"] = "No GPU backend available; running on CPU."
+        return out
+
+    try:
+        x = torch.randn(1024, 1024, device=device)
+        y = (x @ x).sum()
+        if device == "cuda":
+            torch.cuda.synchronize()
+            out["device_name"] = torch.cuda.get_device_name(0)
+        out["device"] = device
+        out["matmul_ok"] = True
+        out["checksum"] = float(y)
+        out["ok"] = True
+        out["message"] = f"{device.upper()} matmul OK on {out.get('device_name', device)}."
+    except Exception as e:
+        out["matmul_ok"] = False
+        out["error"] = str(e)
+        out["message"] = f"{device.upper()} kernel launch failed: {e}"
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Planning.                                                                    #
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class Action:
+    step: str
+    command: str               # human-readable display string
+    needs_admin: bool = False
+    rationale: str = ""
+    danger: bool = False
+    argv: list | None = None    # exact argv list for non-shell execution (preserves spaces)
+    manual: bool = False        # print as an instruction; never auto-execute
+
+
+@dataclass
+class Plan:
+    primary: list[Action] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+def build_plan(state: dict, packages: list[str], use_ltt: bool = False,
+               system_cuda: bool = False) -> Plan:
+    """Turn detection state into an ordered, privilege-aware action plan."""
+    plan = Plan()
+    rec = state["recommended"]
+    osi = state["os"]
+    gpu = state["gpu"]
+    torchi = state["torch"]
+
+    # 1. The torch install action (never needs admin - user venv). Keep the
+    #    exact argv list so execution preserves spaces in the interpreter path
+    #    (e.g. C:\Program Files\Python\python.exe); the joined string is display
+    #    only and is never re-split.
+    if use_ltt:
+        for cmd in ltt_install_commands(packages, osi["python_exe"]):
+            plan.primary.append(Action(
+                step="install-torch (light-the-torch)", command=" ".join(cmd), argv=cmd,
+                rationale="ltt auto-detects the driver and picks a compatible wheel."))
+    else:
+        cmd = pip_install_command(rec["index_url"], packages, osi["python_exe"])
+        # A working CUDA torch already installed + a cpu recommendation (GPU present but
+        # nvidia-smi reported no CUDA ceiling) means this install would DOWNGRADE the GPU
+        # build to CPU. Mark it manual so --yes cannot silently break GPU training.
+        downgrade = bool(rec["channel"] == "cpu" and torchi.get("installed")
+                         and torchi.get("cuda_available") and torchi.get("version_cuda"))
+        rationale = rec["reason"]
+        if downgrade:
+            rationale += ("  [manual: a working CUDA torch is already installed; this cpu "
+                          "wheel would downgrade it - run only if you really want CPU]")
+        plan.primary.append(Action(
+            step=f"install-torch ({rec['channel']})", command=" ".join(cmd), argv=cmd,
+            rationale=rationale, manual=downgrade))
+
+    # 2. Driver guidance (instruct, do not auto) when no usable GPU was found
+    #    but we cannot rule one out.
+    if not gpu["has_gpu"] and osi["system"] != "Darwin":
+        hint = driver_install_hint(osi["distro_family"], osi["system"])
+        plan.notes.append(
+            "No NVIDIA driver detected. If this machine HAS an NVIDIA GPU, install the "
+            f"driver first (admin, reboot): {hint['command']}  [{hint['warning']}]  "
+            "Then re-run the doctor. Otherwise the CPU build above is correct.")
+
+    # 3. Optional, opt-in only: system CUDA toolkit (discouraged). Substitute the
+    #    NVIDIA repo distro/arch when known; if the distro is unknown the command
+    #    still has a $DISTRO placeholder and is flagged manual (printed, never run).
+    if system_cuda:
+        tag = nvidia_distro_tag(osi.get("os_release_id"), osi.get("os_release_version"))
+        arch = nvidia_arch(osi.get("machine"))
+        for c in system_cuda_commands(osi["distro_family"], osi["system"], tag, arch):
+            is_manual = "$" in c["command"]
+            rationale = c["rationale"]
+            if is_manual:
+                rationale += " (distro unknown - edit $DISTRO/$ARCH and run manually)"
+            plan.primary.append(Action(
+                step="system-cuda-toolkit", command=c["command"],
+                needs_admin=c["needs_admin"], rationale=rationale, danger=True,
+                manual=is_manual))
+        plan.notes.append(
+            "system CUDA toolkit is NOT required for PyTorch (wheels bundle the runtime + "
+            "cuDNN). Only install it to compile custom CUDA extensions.")
+
+    # 4. Idempotency note.
+    if torchi.get("installed") and torchi.get("cuda_available") and torchi.get("version_cuda"):
+        plan.notes.append(
+            f"torch {torchi['version']} (CUDA {torchi['version_cuda']}) is already installed "
+            f"and CUDA is available on '{torchi.get('device_name')}'. Re-installing only if "
+            "you want a different channel.")
+    return plan
+
+
+# --------------------------------------------------------------------------- #
+# Provisioning (running the plan) + elevation.                                #
+# --------------------------------------------------------------------------- #
+
+def _elevate_argv(extra_args: list[str] | None = None) -> list[str]:
+    """Args for the elevated relaunch of ``sys.executable``. A frozen binary IS the
+    executable, so it re-runs itself with the same args; a normal interpreter must re-run
+    as ``-m rigdoctor.doctor`` (NOT ``sys.argv[0]``, the doctor.py path / console .exe,
+    which would run the module as a bare script and crash on ``from . import health``)."""
+    if is_frozen():
+        args = list(sys.argv[1:])
+    else:
+        args = ["-m", "rigdoctor.doctor", *sys.argv[1:]]
+    if extra_args:
+        args += extra_args
+    return args
+
+
+def elevate_relaunch(extra_args: list[str] | None = None) -> bool:
+    """Relaunch this process elevated. Returns True if a relaunch was started
+    (caller should exit). Windows: UAC via ShellExecuteW 'runas'. POSIX: this
+    function does not sudo-relaunch the interpreter; privileged commands are
+    sudo-prefixed at run time instead."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        params = " ".join('"%s"' % a for a in _elevate_argv(extra_args))
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, None, 1)
+        return int(rc) > 32  # >32 = UAC accepted; <=32 = denied/failed
+    except Exception:
+        return False
+
+
+def _child_stdout():
+    """A stdout target for child processes that keeps *our* stdout clean (so a JSON
+    report stays parseable): stderr when it has a real file descriptor, else None
+    (inherit) - because sys.stderr.fileno() raises in IDE/Jupyter/captured consoles."""
+    try:
+        sys.stderr.fileno()
+        return sys.stderr
+    except Exception:
+        return None
+
+
+def run_actions(actions: list[Action], assume_yes: bool, dry_run: bool,
+                allow_elevate: bool) -> list[dict]:
+    """Execute plan actions. Privileged actions are gated and sudo/UAC-aware."""
+    results = []
+    elevated = is_admin()
+
+    if (any(a.needs_admin for a in actions) and not elevated and allow_elevate
+            and os.name == "nt" and not dry_run):   # dry-run must never prompt/relaunch
+        if elevate_relaunch():
+            print("Relaunching with administrator privileges (UAC). This window can be closed.")
+            sys.exit(0)
+        print("UAC elevation was denied; privileged steps will be skipped.", file=sys.stderr)
+
+    for a in actions:
+        entry = {"step": a.step, "command": a.command, "needs_admin": a.needs_admin}
+
+        # Dry-run NEVER prompts or executes - just report the intended command.
+        if dry_run:
+            entry["status"] = "dry-run"
+            results.append(entry)
+            continue
+
+        # Manual (template / unresolved) actions are printed for the user to run.
+        if a.manual:
+            print(f"\n[manual] run this yourself in an elevated shell "
+                  f"(edit placeholders as noted):\n  {a.command}")
+            entry["status"] = "manual"
+            results.append(entry)
+            continue
+
+        if a.danger and not assume_yes:
+            print(f"\n[DANGER] {a.step}: {a.rationale}\n  {a.command}")
+            try:
+                proceed = input("  Proceed? [y/N] ").strip().lower() in ("y", "yes")
+            except EOFError:               # closed/empty stdin -> do not run a danger action
+                proceed = False
+            if not proceed:
+                entry["status"] = "skipped"
+                results.append(entry)
+                continue
+
+        run_cmd = a.command
+        use_shell = a.needs_admin
+        if a.needs_admin and not elevated:
+            # POSIX: prefix sudo; Windows without elevation: instruct.
+            if os.name != "nt":
+                if not run_cmd.strip().startswith("sudo"):
+                    run_cmd = "sudo " + run_cmd
+                entry["command"] = run_cmd
+            else:
+                entry["status"] = "needs-admin (run in an elevated shell or pass --elevate)"
+                results.append(entry)
+                continue
+
+        print(f"\n$ {run_cmd}")
+        # Non-admin actions run from their exact argv list (no shell, spaces
+        # preserved). Admin actions are shell strings (winget/apt with &&, sudo).
+        # Child stdout -> stderr so a JSON report on stdout stays parseable; child_env()
+        # keeps a frozen binary's bundled libs out of the child's loader path.
+        child_out = _child_stdout()
+        cenv = envprobe.child_env()
+        if a.argv is not None and not use_shell:
+            rc = subprocess.call(a.argv, stdout=child_out, env=cenv,
+                                 **winproc.no_window_kwargs())
+        else:
+            rc = subprocess.call(run_cmd, shell=use_shell, stdout=child_out, env=cenv,
+                                 **winproc.no_window_kwargs())
+        entry["returncode"] = rc
+        entry["status"] = "ok" if rc == 0 else "failed"
+        results.append(entry)
+    return results
+
+
+# --------------------------------------------------------------------------- #
+# Reporting + CLI.                                                             #
+# --------------------------------------------------------------------------- #
+
+def render_report(state: dict, plan: Plan) -> str:
+    osi, gpu, t, rec = state["os"], state["gpu"], state["torch"], state["recommended"]
+    L = []
+    L.append("=" * 64)
+    L.append("rigdoctor environment doctor")
+    L.append("=" * 64)
+    L.append(f"OS            : {osi['system']} {osi['release']} ({osi['machine']})")
+    if osi["distro_family"]:
+        L.append(f"distro        : {osi['os_release_id']} (pkg: {osi['distro_family']})")
+    L.append(f"Python        : {osi['python']}  ({osi['python_exe']})")
+    L.append(f"admin/root    : {osi['is_admin']}")
+    L.append("-" * 64)
+    if gpu["has_gpu"]:
+        names = ", ".join(g.get("name", "?") for g in gpu["gpus"]) or "detected"
+        L.append(f"NVIDIA GPU    : {names}")
+        L.append(f"driver        : {gpu['driver_version']}  (max CUDA {gpu['cuda_max']})")
+    else:
+        L.append("NVIDIA GPU    : none detected")
+    L.append("-" * 64)
+    if t.get("installed"):
+        cuda = t.get("version_cuda") or "CPU build"
+        avail = "available" if t.get("cuda_available") else "NOT available"
+        L.append(f"torch         : {t.get('version')}  (CUDA {cuda}; cuda {avail})")
+        if t.get("device_name"):
+            L.append(f"torch device  : {t['device_name']}")
+        if t.get("mps_available"):
+            L.append("torch MPS     : available")
+    else:
+        L.append("torch         : not installed")
+    L.append("-" * 64)
+    L.append(f"recommendation: {rec['channel']}")
+    L.append(f"  {rec['reason']}")
+    L.append("")
+    L.append("PLAN")
+    for i, a in enumerate(plan.primary, 1):
+        tag = " [ADMIN]" if a.needs_admin else ""
+        tag += " [DANGER]" if a.danger else ""
+        L.append(f"  {i}. {a.step}{tag}")
+        L.append(f"     $ {a.command}")
+        if a.rationale:
+            L.append(f"     - {a.rationale}")
+    for n in plan.notes:
+        L.append(f"  note: {n}")
+    L.append("=" * 64)
+    return "\n".join(L)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="python -m rigdoctor.doctor",
+        description="Full-system health check (default), plus a PyTorch "
+                    "provisioner that picks the right CUDA wheel for this machine. "
+                    "With no provisioning flag it runs the health check.")
+    p.add_argument("--json", action="store_true", help="emit a machine-readable JSON report")
+    # --- health-check options (default action) --------------------------------
+    p.add_argument("--probe", action="store_true",
+                   help="actively open devices (webcam / --port serial) instead of just "
+                        "enumerating them")
+    p.add_argument("--fix", action="store_true",
+                   help="pip-install the missing feature dependencies (opt-in)")
+    p.add_argument("--strict", action="store_true",
+                   help="exit non-zero on warnings too, not just failures")
+    p.add_argument("--only", nargs="+", metavar="CATEGORY",
+                   choices=list(health.CATEGORIES),
+                   help="limit the health check to these categories "
+                        f"({', '.join(health.CATEGORIES)})")
+    p.add_argument("--camera", type=int, default=0,
+                   help="webcam index to open-probe (default 0)")
+    p.add_argument("--port", default=None,
+                   help="serial port to open-probe (e.g. COM3); never auto-picked")
+    p.add_argument("--python", metavar="PATH", default=None,
+                   help="Python interpreter to check the pipeline deps/torch against "
+                        "(default: auto-detect; required target for the standalone binary)")
+    p.add_argument("--gui", action="store_true",
+                   help="open the desktop GUI (needs the [gui] extra: PySide6)")
+    p.add_argument("--install", action="store_true", help="run the recommended torch install")
+    p.add_argument("--use-ltt", action="store_true",
+                   help="install via light-the-torch (auto-detect driver -> wheel)")
+    p.add_argument("--backend", metavar="cuXXX|cpu",
+                   help="override the chosen channel (e.g. cu128, cpu)")
+    p.add_argument("--packages", nargs="+", default=DEFAULT_PACKAGES,
+                   help="packages to install (default: torch)")
+    p.add_argument("--verify", action="store_true",
+                   help="verify an existing torch install with a real GPU matmul")
+    p.add_argument("--system-cuda", action="store_true",
+                   help="(opt-in, discouraged) also plan a system CUDA toolkit install")
+    p.add_argument("--elevate", action="store_true",
+                   help="auto-request admin/UAC for privileged steps (Windows)")
+    p.add_argument("--yes", "-y", action="store_true", help="do not prompt for confirmation")
+    p.add_argument("--dry-run", action="store_true", help="print commands without running them")
+    return p
+
+
+def torch_checks(state: dict) -> list:
+    """Convert the torch/GPU ``detect()`` state into health.Check objects for the
+    gpu/torch section of the unified report."""
+    from .health import Check, Status
+    gpu, t, rec, osi = state["gpu"], state["torch"], state["recommended"], state["os"]
+    out: list = []
+    if gpu["has_gpu"]:
+        names = ", ".join(g.get("name", "?") for g in gpu["gpus"]) or "detected"
+        out.append(Check("gpu_driver", "gpu/torch", Status.OK,
+                         f"{names}; driver {gpu['driver_version']} (max CUDA {gpu['cuda_max']})"))
+    else:
+        out.append(Check("gpu_driver", "gpu/torch", Status.INFO,
+                         "no NVIDIA GPU/driver detected (CPU build is fine)"))
+
+    reco_cmd = " ".join(pip_install_command(rec["index_url"], ["torch"], osi["python_exe"]))
+    if t.get("import_error"):
+        out.append(Check("torch_build", "gpu/torch", Status.WARN,
+                         f"torch is installed but fails to import: {t['import_error']}",
+                         hint=f"reinstall torch: {reco_cmd}  (or --install)",
+                         hint_key="hint.torch_reinstall", hint_args={"cmd": reco_cmd}))
+    elif t.get("installed"):
+        if t.get("cuda_available") and t.get("version_cuda"):
+            out.append(Check("torch_build", "gpu/torch", Status.OK,
+                             f"torch {t.get('version')} (CUDA {t['version_cuda']}) on "
+                             f"{t.get('device_name')}"))
+        elif gpu["has_gpu"] and not t.get("cuda_available"):
+            if t.get("version_cuda"):
+                # a CUDA wheel IS installed, but the runtime is unavailable -> not a
+                # reinstall problem (driver too old, CUDA init failure, or empty
+                # CUDA_VISIBLE_DEVICES).
+                out.append(Check("torch_build", "gpu/torch", Status.WARN,
+                                 f"torch {t.get('version')} is a CUDA {t['version_cuda']} build "
+                                 "but torch.cuda.is_available() is False despite an NVIDIA GPU",
+                                 hint="update the GPU driver to match the wheel's CUDA runtime, "
+                                      "check CUDA_VISIBLE_DEVICES, and run --verify (a reinstall "
+                                      "will not fix a driver/runtime mismatch)",
+                                 hint_key="hint.driver_update_runtime"))
+            elif rec.get("channel") == "cpu" and gpu.get("cuda_max"):
+                # driver reports a CUDA version, but it is older than the oldest available
+                # wheel -> no CUDA wheel can be recommended (not an "unknown" case).
+                out.append(Check("torch_build", "gpu/torch", Status.WARN,
+                                 f"torch {t.get('version')} is a CPU-only build; the NVIDIA "
+                                 f"driver's CUDA {gpu['cuda_max']} is older than the oldest "
+                                 "available PyTorch wheel",
+                                 hint="update the NVIDIA driver to a newer CUDA, then --install",
+                                 hint_key="hint.driver_update_cuda"))
+            elif rec.get("channel") == "cpu":
+                # GPU present but its CUDA ceiling is unknown (old/failed nvidia-smi), so no
+                # CUDA wheel can be recommended - a reinstall of the same CPU wheel won't help.
+                out.append(Check("torch_build", "gpu/torch", Status.WARN,
+                                 f"torch {t.get('version')} is a CPU-only build; an NVIDIA GPU is "
+                                 "present but its CUDA version could not be determined",
+                                 hint="update the NVIDIA driver (nvidia-smi reports no CUDA "
+                                      "version), then re-run --install for a CUDA wheel",
+                                 hint_key="hint.driver_update_none"))
+            else:
+                out.append(Check("torch_build", "gpu/torch", Status.WARN,
+                                 f"torch {t.get('version')} is a CPU-only build but an NVIDIA GPU "
+                                 "is present",
+                                 hint=f"reinstall a CUDA wheel: {reco_cmd}  (or --install)",
+                                 hint_key="hint.torch_reinstall_cuda",
+                                 hint_args={"cmd": reco_cmd}))
+        elif t.get("mps_available"):
+            out.append(Check("torch_build", "gpu/torch", Status.OK,
+                             f"torch {t.get('version')} with MPS (Apple Metal)"))
+        else:
+            out.append(Check("torch_build", "gpu/torch", Status.OK,
+                             f"torch {t.get('version')} CPU build (no GPU present)"))
+    else:
+        out.append(Check("torch_build", "gpu/torch", Status.WARN, "torch not installed",
+                         hint=f"install the recommended build: {reco_cmd}  (or --install)",
+                         hint_key="hint.torch_install_reco", hint_args={"cmd": reco_cmd}))
+
+    out.append(Check("torch_reco", "gpu/torch", Status.INFO,
+                     f"recommended channel: {rec['channel']} - {rec['reason']}"))
+    return out
+
+
+def is_frozen() -> bool:
+    """True when running as a PyInstaller-frozen binary (sys.executable is the binary,
+    not a Python interpreter), so the dependency/torch checks must target an external
+    interpreter rather than this process."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def _install_python_hint() -> str:
+    system = platform.system()
+    if system == "Windows":
+        return ("install Python 3.12 from python.org, or: "
+                "winget install -e --id Python.Python.3.12")
+    if system == "Darwin":
+        return "install Python 3.12 (brew install python@3.12, or python.org)"
+    return "install Python 3.12 (e.g. your distro's python3.12 package, or python.org)"
+
+
+def _only_intersect(only, allowed):
+    return allowed if only is None else (only & allowed)
+
+
+def _delegated_numpy_abi(probe):
+    """numpy-ABI check for the *target* interpreter, from the remote probe (the target's
+    scipy/mediapipe/torch imports, run there). Mirrors health.check_numpy_abi's verdicts:
+    a genuine numpy-ABI break is FAIL, an unrelated import failure is WARN."""
+    from .health import Check, Status, _ABI_SIGNATURE
+    abi = (probe or {}).get("numpy_abi", {})
+    major = abi.get("numpy_major")
+    if major is None:
+        return Check("numpy_abi", "dependencies", Status.INFO,
+                     "numpy not importable on the target - skipped")
+    if major < 2:
+        return Check("numpy_abi", "dependencies", Status.OK,
+                     f"numpy {major}.x on target - no cross-package ABI risk")
+    abi_broken, other_broken = [], []
+    for entry in abi.get("broken", []):
+        (abi_broken if _ABI_SIGNATURE.search(entry) else other_broken).append(entry)
+    t = (probe or {}).get("torch", {})
+    if t.get("import_error"):
+        line = "torch: " + t["import_error"].splitlines()[0][:80]
+        (abi_broken if _ABI_SIGNATURE.search(t["import_error"]) else other_broken).append(line)
+    if abi_broken:
+        return Check("numpy_abi", "dependencies", Status.FAIL,
+                     f"numpy {major}.x on target is incompatible with: {', '.join(abi_broken)}",
+                     hint="on the target: pin numpy<2 or upgrade the offending package",
+                     hint_key="hint.abi_target_pin")
+    if other_broken:
+        return Check("numpy_abi", "dependencies", Status.WARN,
+                     f"a dep fails to import on target (not a numpy-ABI error): "
+                     f"{', '.join(other_broken)}",
+                     hint="reinstall the package on the target",
+                     hint_key="hint.abi_target_reinstall")
+    return Check("numpy_abi", "dependencies", Status.OK,
+                 f"numpy {major}.x on target - scipy/torch import cleanly")
+
+
+def _delegated_report(active_probe, camera, port, only, target_exe, probe):
+    """Build the report when the Python-env checks target an external interpreter
+    (frozen binary or --python). Host/device/workspace checks run natively."""
+    from .health import Check, Status
+
+    def want(cat):
+        return only is None or cat in only
+
+    if target_exe is None or probe is None:
+        # No usable target: run host/device/workspace natively, and report the Python-env
+        # sections as "install / pass a valid Python" - never leak the binary's own bundled
+        # interpreter as if it were the target's.
+        report = health.run_health(active_probe=active_probe, camera=camera,
+                                   port=port,
+                                   only=_only_intersect(only, {"devices", "workspace"}))
+        if want("system"):
+            if target_exe is None:
+                report.checks.insert(0, Check("target_python", "system", Status.WARN,
+                                              "no Python 3.10+ found on this machine",
+                                              hint=_install_python_hint()))
+            else:
+                report.checks.insert(0, Check("target_python", "system", Status.WARN,
+                                              f"could not probe target interpreter: {target_exe}",
+                                              hint="pass a valid --python PATH (Python 3.10+)",
+                                              hint_key="hint.no_target_python"))
+        if want("dependencies") or want("gpu/torch"):
+            report.add(Check("python_pipeline", "gpu/torch", Status.WARN,
+                             "cannot check the Python deps/torch - no usable target",
+                             hint="install Python 3.12 then re-run, or pass a valid --python",
+                             hint_key="hint.install_python_then"))
+        return report
+
+    dep_prober = envprobe.prober_from(probe)
+    pyver = envprobe.target_version_tuple(probe)
+    report = health.run_health(active_probe=active_probe, camera=camera, port=port,
+                               only=only, dep_prober=dep_prober, python_version=pyver,
+                               abi_check=False, opencv_dist_lister=lambda: set())
+    if want("dependencies"):
+        report.add(_delegated_numpy_abi(probe))
+    if want("system"):
+        detail = f"target interpreter: {target_exe}"
+        if pyver:
+            detail += f" (Python {'.'.join(map(str, pyver))})"
+        report.checks.insert(0, Check("target_python", "system", Status.OK, detail))
+    if want("gpu/torch"):
+        state = detect()                                  # GPU/driver are native (host)
+        state["torch"] = envprobe.torch_state_from(probe)  # torch is the target's
+        state["os"]["python_exe"] = target_exe
+        report.extend(torch_checks(state))
+        # Accelerator (ONNX Runtime) detection runs IN the target interpreter (target_exe, external -
+        # never this frozen app), so a --python / frozen report shows the same accelerators row + its
+        # install hint that the local report does, and stays consistent with the accelerator self-test
+        # (which also runs in the target). Previously this row vanished for delegated targets, so the
+        # scan looked clean while the self-test reported onnxruntime missing.
+        report.add(health.check_accelerators(python_exe=target_exe))
+    return report
+
+
+def build_local_report(probe=False, camera=0, port=None, only=None):
+    """Compose the full local (non-delegating) health report: health.run_health() + the
+    gpu/torch section from detect(). For a NORMAL (non-frozen) interpreter only: it probes
+    ``sys.executable`` (check_accelerators / torch), which under a frozen binary would exec the
+    app itself. Callers that can run frozen (the GUI) must use ``build_report`` instead."""
+    report = health.run_health(active_probe=probe, camera=camera, port=port, only=only,
+                               include_environment=not getattr(sys, "frozen", False))
+    if only is None or "gpu/torch" in only:
+        report.extend(torch_checks(detect()))
+        report.add(health.check_accelerators())    # GPU/NPU via ONNX Runtime (any vendor)
+    return report
+
+
+def build_report(probe=False, camera=0, port=None, only=None, python=None):
+    """Frozen/GUI-safe health report. Delegates the Python-env (dependency / torch / accelerator)
+    checks to an EXTERNAL interpreter when ``python`` is given OR when running as a frozen binary -
+    whose ``sys.executable`` is the app itself, so probing it with ``[sys.executable, '-c', ...]``
+    would relaunch the app in an infinite loop. In a normal interpreter with no explicit target it
+    builds the local report. Host / device / workspace checks always run natively.
+
+    ``python`` that points at this same frozen binary is ignored (treated as auto-resolve) so a GUI
+    env picker defaulting to ``sys.executable`` cannot reintroduce the self-exec loop."""
+    if python and python == sys.executable:
+        python = None                              # never target the frozen app as an interpreter
+    if not (python or is_frozen()):
+        return build_local_report(probe, camera, port, only)
+    target_exe, eprobe = envprobe.resolve_target_python(explicit=python)
+    return _delegated_report(probe, camera, port, only, target_exe, eprobe)
+
+
+def _run_health_check(args) -> int:
+    only = set(args.only) if args.only else None
+    delegating = bool(args.python) or is_frozen()
+    pyver = None
+
+    if not delegating:
+        report = build_local_report(args.probe, args.camera, args.port, only)
+        target_exe = sys.executable
+    else:
+        target_exe, probe = envprobe.resolve_target_python(explicit=args.python)
+        pyver = envprobe.target_version_tuple(probe)
+        report = _delegated_report(args.probe, args.camera, args.port, only, target_exe, probe)
+
+    if args.json:
+        print(json.dumps(health.to_dict(report), indent=2, ensure_ascii=True))
+    else:
+        health.safe_print(health.render_report(report))
+
+    if args.fix:
+        # a delegated target without a clean probe is not a valid pip target
+        fix_target = None if (delegating and pyver is None) else target_exe
+        _run_fix(args, report, python_exe=fix_target, python_version=pyver)
+
+    return report.exit_code(strict=args.strict)
+
+
+def _run_fix(args, report, python_exe=None, python_version=None) -> None:
+    """Opt-in: pip-install the missing (installable) feature dependencies into
+    ``python_exe`` (the resolved target interpreter, never the frozen binary). Wheel
+    availability is judged against ``python_version`` (the target's, not this process's),
+    so a dep with no wheel for the target is blocked, not retried. All progress (and pip's
+    own output) goes to stderr so stdout stays a clean report - critical under --json.
+    torch is left to --install so the correct GPU wheel is chosen."""
+    log = sys.stderr
+    if not python_exe:
+        print("[fix] no target Python found to install into - install Python 3.12 first "
+              "(or pass --python PATH).", file=log)
+        return
+    installable, blocked = health.missing_fix_dists(report, py=python_version)
+    for b in blocked:
+        print(f"[fix] cannot install {b}", file=log)
+    if "torch" in installable:
+        installable.remove("torch")
+        print("[fix] torch is skipped here - use `--install` for the correct GPU wheel.",
+              file=log)
+    if not installable:
+        print("[fix] nothing to install.", file=log)
+        return
+
+    if python_exe == sys.executable:
+        if sys.prefix == getattr(sys, "base_prefix", sys.prefix):
+            print("[fix] WARNING: not in a virtualenv - this modifies the global "
+                  f"site-packages of {python_exe}", file=log)
+    else:
+        print(f"[fix] installing into the target interpreter {python_exe}", file=log)
+
+    cmd = [python_exe, "-m", "pip", "install", "--upgrade", *installable]
+    print("\n$ " + " ".join(cmd), file=log)
+    if getattr(args, "dry_run", False):           # --dry-run: print, never install/prompt
+        print("[fix] dry-run: not installed.", file=log)
+        return
+    if not args.yes:
+        print("Run this install? [y/N] ", end="", file=log, flush=True)
+        try:
+            ans = input()
+        except EOFError:          # closed/empty stdin (CI, cron, subprocess) -> decline
+            ans = ""
+        if ans.strip().lower() not in ("y", "yes"):
+            print("Aborted.", file=log)
+            return
+    rc = subprocess.call(cmd, stdout=_child_stdout(), env=envprobe.child_env(),
+                         **winproc.no_window_kwargs())
+    print("Done - re-run the doctor to confirm." if rc == 0
+          else "pip install failed; see the resolver error above.", file=log)
+
+
+def _run_torch_provision(args) -> int:
+    state = detect()
+    delegating = bool(args.python) or is_frozen()
+    if delegating:
+        target_exe, probe = envprobe.resolve_target_python(explicit=args.python)
+        if target_exe is None:
+            print("no target Python found to install torch into; install Python 3.12 "
+                  "first (or pass --python PATH).", file=sys.stderr)
+            return 2
+        if probe is None:
+            print(f"could not probe target interpreter {target_exe} (not a working "
+                  "Python 3.10+?); cannot plan a torch install.", file=sys.stderr)
+            return 2
+        state["os"]["python_exe"] = target_exe      # pip installs into the target, not us
+        pyver = envprobe.target_version_tuple(probe)
+        if pyver:                                    # report the target's version, not ours
+            state["os"]["python"] = ".".join(str(n) for n in pyver)
+        state["torch"] = envprobe.torch_state_from(probe)
+    if args.backend:  # manual channel override
+        b = args.backend.lower()
+        if not re.fullmatch(r"cpu|mps|cu\d{2,4}", b):
+            print(f"invalid --backend '{args.backend}'; expected cpu, mps, or cuXXX "
+                  "(e.g. cu128).", file=sys.stderr)
+            return 2
+        state["recommended"] = {
+            "channel": b,
+            "index_url": None if b in ("mps",) else (CPU_INDEX_URL if b == "cpu" else WHL_BASE + b),
+            "reason": f"channel overridden to '{b}' via --backend.",
+        }
+
+    plan = build_plan(state, args.packages, use_ltt=args.use_ltt, system_cuda=args.system_cuda)
+
+    if args.json:
+        print(json.dumps({"state": state, "plan": {
+            "primary": [asdict(a) for a in plan.primary], "notes": plan.notes}}, indent=2))
+    else:
+        health.safe_print(render_report(state, plan))
+
+    if not (args.install or args.use_ltt or args.system_cuda):
+        if not args.json:
+            print("\n(no changes made; re-run with --install to apply the plan)")
+        return 0
+
+    # In --json mode the JSON plan above is the stdout artifact; route all execution
+    # progress (and pip/winget output from run_actions) to stderr so stdout stays parseable.
+    sink = contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext()
+    with sink:
+        if not args.yes and not args.dry_run:
+            try:
+                ans = input("\nRun the plan above? [y/N] ").strip().lower()
+            except EOFError:                # closed/empty stdin (CI, cron) -> decline
+                ans = ""
+            if ans not in ("y", "yes"):
+                print("Aborted.")
+                return 0
+
+        results = run_actions(plan.primary, assume_yes=args.yes, dry_run=args.dry_run,
+                              allow_elevate=args.elevate)
+        failed = [r for r in results if r.get("status") == "failed"]
+        if not args.dry_run and not failed and any(r.get("status") == "ok" for r in results):
+            if delegating:
+                # verify_torch() would inspect this binary's bundle, not the target.
+                print("\nInstalled into the target interpreter; re-run the doctor to verify.")
+            else:
+                print("\nVerifying install...")
+                v = verify_torch()
+                print(v.get("message", ""))
+        return 1 if failed else 0
+
+
+def _verify_target(args) -> int:
+    """--verify against an external interpreter (frozen binary / --python). A frozen
+    binary excludes torch, so verify_torch() would inspect the empty bundle; probe the
+    target instead and report its torch/CUDA state."""
+    exe, probe = envprobe.resolve_target_python(explicit=args.python)
+    if exe is None:
+        print("no target Python found to verify; install Python 3.12 or pass --python.",
+              file=sys.stderr)
+        return 2
+    if probe is None:
+        print(f"could not probe target interpreter {exe} (not a working Python 3.10+?); "
+              "torch state is unknown.", file=sys.stderr)
+        return 2
+    t = envprobe.torch_state_from(probe)
+    if not t.get("installed"):
+        ok, message = False, f"torch is not installed in {exe}."
+    elif t.get("import_error"):
+        ok, message = False, f"torch in {exe} fails to import: {t['import_error']}"
+    elif t.get("cuda_available"):
+        ok, message = True, (f"CUDA available in {exe}: torch {t.get('version')} "
+                             f"(CUDA {t.get('version_cuda')}) on {t.get('device_name')}")
+    elif t.get("mps_available"):
+        ok, message = True, f"MPS available in {exe}: torch {t.get('version')}"
+    else:
+        ok, message = True, f"torch {t.get('version')} present in {exe} (CPU; no GPU backend)"
+    out = dict(t)
+    out.update(ok=ok, message=message, target=exe)
+    print(json.dumps(out, indent=2, ensure_ascii=True) if args.json else message)
+    return 0 if ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    health.ensure_utf8_stdout()
+
+    if args.gui:
+        from . import doctor_gui
+        return doctor_gui.main()
+
+    if args.verify:
+        if bool(args.python) or is_frozen():
+            return _verify_target(args)
+        v = verify_torch()
+        print(json.dumps(v, indent=2) if args.json else v.get("message", str(v)))
+        return 0 if v.get("ok") else 1
+
+    # A torch provisioning flag routes to the provisioner; otherwise the default action
+    # is the full-system health check.
+    if args.install or args.use_ltt or args.system_cuda or args.backend:
+        return _run_torch_provision(args)
+    return _run_health_check(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
