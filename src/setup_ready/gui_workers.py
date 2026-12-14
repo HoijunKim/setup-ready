@@ -3,7 +3,7 @@ self-tests, pip/conda ops), HTTP fetches, venv deletion and conda-env discovery.
 """
 from __future__ import annotations
 
-import os
+import sys
 from typing import Any
 
 from PySide6 import QtCore
@@ -71,7 +71,7 @@ class _SubprocessWorker(QtCore.QThread):
         # start a new process group/session so cancel() can kill the whole tree (a
         # conda-run wrapper spawns pip as a child that must die with it).
         popen_kw: dict[str, Any] = {}
-        if os.name == "nt":
+        if sys.platform == "win32":
             # new process group (tree-kill on cancel) + no console window (no flash from the
             # windowed GUI when pip/conda runs).
             popen_kw["creationflags"] = (subprocess.CREATE_NEW_PROCESS_GROUP

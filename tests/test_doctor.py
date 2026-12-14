@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-from setup_ready import doctor
+from setup_ready import doctor, winproc
 from setup_ready.health import Status
 
 
@@ -577,7 +577,7 @@ def test_isolated_local_report_passes_flags_and_reports_child_failure():
         doctor.isolated_local_report(probe=True, camera=2, port="COM5",
                                      only={"devices", "system"}, runner=runner)
     cmd = seen["cmd"]
-    assert cmd[:4] == [sys.executable, "-m", "setup_ready.doctor", "--json"]
+    assert cmd[:4] == winproc.python_m(sys.executable, "setup_ready.doctor", "--json")
     assert cmd[cmd.index("--camera") + 1] == "2" and "--probe" in cmd
     assert cmd[cmd.index("--port") + 1] == "COM5"
     assert cmd[cmd.index("--only") + 1:] == ["devices", "system"]

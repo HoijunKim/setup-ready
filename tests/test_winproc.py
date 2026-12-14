@@ -41,3 +41,24 @@ def test_env_default_runner_passes_no_window(monkeypatch):
     envprobe._default_runner(["whatever"], 5)
     if sys.platform == "win32":
         assert captured.get("creationflags", 0) & winproc.CREATE_NO_WINDOW
+
+
+def test_child_interpreters_never_import_from_the_working_directory(tmp_path):
+    # A module planted in the folder being checked must not shadow the real one.
+    (tmp_path / "planted_mod.py").write_text("print('HIJACKED')\n", encoding="utf-8")
+    pkg = tmp_path / "setup_ready"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("print('HIJACKED')\n", encoding="utf-8")
+
+    def run(argv):
+        return subprocess.run(argv, cwd=tmp_path, capture_output=True, text=True, timeout=120)
+
+    plain = run([sys.executable, "-c", "import planted_mod"])
+    assert "HIJACKED" in plain.stdout              # the hole the helpers close is real
+
+    safe = run(winproc.python_c(sys.executable, "import planted_mod"))
+    assert "HIJACKED" not in safe.stdout and "ModuleNotFoundError" in safe.stderr
+
+    doctor = run(winproc.python_m(sys.executable, "setup_ready.doctor", "--help"))
+    assert doctor.returncode == 0 and "HIJACKED" not in doctor.stdout
+    assert "health check" in doctor.stdout.lower()

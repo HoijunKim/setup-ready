@@ -314,7 +314,7 @@ def driver_install_hint(family: str | None, system: str) -> dict:
 
 def is_admin() -> bool:
     """True if the current process is elevated (Windows) or root (POSIX)."""
-    if os.name == "nt":
+    if sys.platform == "win32":
         try:
             import ctypes
             return bool(ctypes.windll.shell32.IsUserAnAdmin())
@@ -625,7 +625,7 @@ def elevate_relaunch(extra_args: list[str] | None = None) -> bool:
     (caller should exit). Windows: UAC via ShellExecuteW 'runas'. POSIX: this
     function does not sudo-relaunch the interpreter; privileged commands are
     sudo-prefixed at run time instead."""
-    if os.name != "nt":
+    if sys.platform != "win32":
         return False
     try:
         import ctypes
@@ -1064,7 +1064,7 @@ def isolated_local_report(probe=False, camera=0, port=None, only=None, runner=su
     """:func:`build_local_report`, computed by ``python -m setup_ready.doctor --json`` in a child
     of this same interpreter and rebuilt from its JSON. Raises RuntimeError when the child does
     not produce a report (its stderr tail is in the message)."""
-    cmd = [sys.executable, "-m", "setup_ready.doctor", "--json", "--camera", str(camera)]
+    cmd = winproc.python_m(sys.executable, "setup_ready.doctor", "--json", "--camera", str(camera))
     if probe:
         cmd.append("--probe")
     if port:

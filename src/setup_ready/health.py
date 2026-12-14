@@ -359,10 +359,11 @@ def _probe_env_python(python_path):
     import subprocess
     try:
         out = subprocess.run(
-            [python_path, "-c",
-             "import importlib.util,sys;"
-             "print('%d.%d|%s' % (sys.version_info[0], sys.version_info[1], "
-             "importlib.util.find_spec('mediapipe') is not None))"],
+            winproc.python_c(
+                python_path,
+                "import importlib.util,sys;"
+                "print('%d.%d|%s' % (sys.version_info[0], sys.version_info[1], "
+                "importlib.util.find_spec('mediapipe') is not None))"),
             capture_output=True, text=True, timeout=30, **winproc.no_window_kwargs())
     except Exception:
         return None
@@ -480,7 +481,7 @@ def _probe_onnx_providers(python_exe):
         "else:\n"
         "    print('KLORT_OK:' + ','.join(ort.get_available_providers()))\n")
     try:
-        out = subprocess.run([python_exe, "-c", script], capture_output=True, text=True, timeout=30,
+        out = subprocess.run(winproc.python_c(python_exe, script), capture_output=True, text=True, timeout=30,
                              **winproc.no_window_kwargs())
     except Exception as e:
         return ("unknown", f"{type(e).__name__}: {e}")
@@ -870,6 +871,8 @@ def check_windows_camera_privacy(reader=None) -> Check | None:
 
 
 def _read_camera_consent():  # pragma: no cover - Windows registry
+    if sys.platform != "win32":
+        return None
     import winreg
     path = (r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager"
             r"\ConsentStore\webcam")

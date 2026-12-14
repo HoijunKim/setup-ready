@@ -11,7 +11,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 
-from . import project
+from . import project, winproc
 from .health import Check, Status
 
 OK_MARKER = "KLTEST:OK|"
@@ -183,23 +183,23 @@ except Exception as e:
 # --- builders --------------------------------------------------------------- #
 
 def gpu_test(python_exe):
-    return SelfTest("gpu", "test.gpu", [python_exe, "-c", GPU_SCRIPT])
+    return SelfTest("gpu", "test.gpu", winproc.python_c(python_exe, GPU_SCRIPT))
 
 
 def cpu_test(python_exe):
-    return SelfTest("cpu", "test.cpu", [python_exe, "-c", CPU_SCRIPT])
+    return SelfTest("cpu", "test.cpu", winproc.python_c(python_exe, CPU_SCRIPT))
 
 
 def camera_test(python_exe):
-    return SelfTest("camera", "test.camera", [python_exe, "-c", CAMERA_SCRIPT])
+    return SelfTest("camera", "test.camera", winproc.python_c(python_exe, CAMERA_SCRIPT))
 
 
 def autolabel_test(env_python):
-    return SelfTest("autolabel", "test.autolabel", [env_python, "-c", AUTOLABEL_SCRIPT])
+    return SelfTest("autolabel", "test.autolabel", winproc.python_c(env_python, AUTOLABEL_SCRIPT))
 
 
 def accelerator_test(python_exe):
-    return SelfTest("accelerator", "test.accelerator", [python_exe, "-c", ACCEL_SCRIPT])
+    return SelfTest("accelerator", "test.accelerator", winproc.python_c(python_exe, ACCEL_SCRIPT))
 
 
 def parse_result(text):

@@ -218,7 +218,7 @@ def _realpath(p: str) -> str:
 def probe_python(exe: str, runner=_default_runner, timeout: int = 20) -> dict | None:
     """Run PROBE_SRC in ``exe`` and return the parsed report, or None on any failure."""
     try:
-        rc, out, _ = runner([exe, "-c", PROBE_SRC], timeout)
+        rc, out, _ = runner(winproc.python_c(exe, PROBE_SRC), timeout)
     except Exception:
         return None
     if rc != 0:
