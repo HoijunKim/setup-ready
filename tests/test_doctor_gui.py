@@ -111,9 +111,9 @@ def test_conda_remedy_is_idempotent_when_env_exists():
 
 def test_remedy_worker_no_py312_message_localized(monkeypatch):
     _qapp()
-    from setup_ready import remedies
+    from setup_ready import gui_workers, remedies
     from setup_ready.remedies import Remedy
-    monkeypatch.setattr(doctor_gui, "_find_py312", lambda: None)
+    monkeypatch.setattr(gui_workers, "_find_py312", lambda: None)
     w = doctor_gui.RemedyWorker(Remedy("v", remedies.VENV_LABEL, "x"),
                                 runner=lambda c, e: 0, lang="ko")
     lines = []
@@ -233,7 +233,8 @@ def test_cancel_kills_process_tree(monkeypatch):
 
     from setup_ready.remedies import CONDA_ENV, Remedy
     calls = []
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a[0]))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: (
+        calls.append(a[0]), subprocess.CompletedProcess(a[0], 0))[1])
     w = doctor_gui.RemedyWorker(Remedy("c", CONDA_ENV, "x"))
 
     class FakeProc:
@@ -247,11 +248,32 @@ def test_cancel_kills_process_tree(monkeypatch):
     assert w._cancelled                                  # window-close cancel flag set
     if os.name == "nt":                                  # a tree kill (taskkill /T) is issued
         assert any("taskkill" in c and "/T" in c for c in calls)
+        assert ["terminate"] not in calls                # it worked: no fallback needed
+
+
+def test_terminate_tree_falls_back_when_tree_kill_fails(monkeypatch):
+    import subprocess
+    calls = []
+    # taskkill exits non-zero (e.g. access denied) -> must NOT be treated as success
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a[0], 128))
+    monkeypatch.setattr(doctor_gui.os, "killpg", lambda *a: (_ for _ in ()).throw(
+        ProcessLookupError("gone")), raising=False)
+    monkeypatch.setattr(doctor_gui.os, "getpgid", lambda pid: pid, raising=False)
+
+    class FakeProc:
+        pid = 4242
+
+        def terminate(self):
+            calls.append("terminate")
+
+    doctor_gui._terminate_tree(FakeProc())
+    assert calls == ["terminate"]
 
 
 def test_remedy_worker_streams_subprocess_utf8(monkeypatch):
     _qapp()
     import subprocess
+
     from setup_ready.remedies import PIP, Remedy
 
     class FakeProc:
@@ -298,7 +320,7 @@ def test_packages_dialog_smoke():
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False,
-                                        env_lister=lambda: [])            # no initial pip list
+                                        env_lister=list)            # no initial pip list
         assert dlg.env_combo.count() >= 1                                  # target envs populated
         assert dlg.env_combo.itemText(0).startswith("current")
 
@@ -328,7 +350,7 @@ def test_packages_dialog_smoke():
         # _start retains each worker so reassigning self._worker in _on_done (install->list) does
         # not drop a still-finishing QThread (qFatal guard)
         dlg2 = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                         env_lister=lambda: [])
+                                         env_lister=list)
         dlg2._start("list", ["pip", "list"])
         assert dlg2._worker in dlg2._workers
         dlg2.close()
@@ -341,7 +363,7 @@ def test_reopen_packages_reuses_the_open_dialog():
     try:
         win = doctor_gui.DoctorWindow()
         d = doctor_gui.PackagesDialog(lang="en", parent=win, auto_refresh=False,
-                                      runner=lambda c, e: 0, env_lister=lambda: [])
+                                      runner=lambda c, e: 0, env_lister=list)
         d.show()
         win._pkg_dialog = d
         win._open_packages()                                 # visible -> reuse, do NOT replace
@@ -358,7 +380,7 @@ def test_reopen_after_close_reuses_the_same_dialog_no_leak():
     try:
         win = doctor_gui.DoctorWindow()
         d = doctor_gui.PackagesDialog(lang="en", parent=win, auto_refresh=False,
-                                      runner=lambda c, e: 0, env_lister=lambda: [])
+                                      runner=lambda c, e: 0, env_lister=list)
         win._pkg_dialog = d
         d.show()
 
@@ -384,7 +406,7 @@ def test_reopen_after_close_does_not_freeze_the_ui():
     try:
         win = doctor_gui.DoctorWindow()
         d = doctor_gui.PackagesDialog(lang="en", parent=win, auto_refresh=False,
-                                      runner=lambda c, e: 0, env_lister=lambda: [])
+                                      runner=lambda c, e: 0, env_lister=list)
         win._pkg_dialog = d
         d.show()
         d.close()                                            # sets _closing True
@@ -410,7 +432,7 @@ def test_reopen_re_enumerates_target_envs(monkeypatch):
     try:
         win = doctor_gui.DoctorWindow()
         d = doctor_gui.PackagesDialog(lang="en", parent=win, auto_refresh=False,
-                                      runner=lambda c, e: 0, env_lister=lambda: [])
+                                      runner=lambda c, e: 0, env_lister=list)
         win._pkg_dialog = d
 
         # env_lister=lambda: [] (constructor seam) already isolates this from whatever conda is
@@ -447,7 +469,7 @@ def test_picker_stores_targetenv_in_parallel_role(monkeypatch):
     try:
         from setup_ready import envtype
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
 
         monkeypatch.setattr(doctor_gui.envtype, "list_target_pythons",
                             lambda *a, **k: [("current", "/py/a"),
@@ -500,7 +522,7 @@ def test_backend_accessor(monkeypatch):
     try:
         from setup_ready import envtype
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
 
         # a conda target with a resolved exe -> conda backend
         monkeypatch.setattr(dlg, "_target",
@@ -526,7 +548,7 @@ def test_force_pip_checkbox_overrides_backend(monkeypatch):
     try:
         from setup_ready import envtype
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target",
                             lambda: envtype.TargetEnv("conda: dev", "/py", "conda", "conda",
                                                       "dev", "/p", "/c", False, False))
@@ -542,7 +564,7 @@ def test_chan_list_parses_field():
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         dlg.channels_edit.setText("conda-forge, bioconda ,, ")
         assert dlg._chan_list() == ("conda-forge", "bioconda")
         dlg.close()
@@ -554,7 +576,7 @@ def test_chan_list_blank_field_falls_back_to_conda_forge():
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         dlg.channels_edit.setText("")
         assert dlg._chan_list() == ("conda-forge",)
         dlg.channels_edit.setText("   ")
@@ -568,7 +590,7 @@ def test_cancel_flag():
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         dlg._busy = True
         dlg._cancelled = False
         dlg._on_cancel()
@@ -582,7 +604,7 @@ def test_cancel_calls_worker_cancel_when_present():
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
 
         class _FakeWorker:
             def __init__(self):
@@ -606,7 +628,7 @@ def test_backend_toolbar_enable_disable_with_busy_state():
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         dlg.show()                                # isVisible() needs a shown top-level to mean
         app.processEvents()                       # anything; isHidden() alone doesn't need this
         assert dlg.b_cancel.isEnabled() is False
@@ -640,7 +662,7 @@ def test_backend_prefs_persist_via_qsettings():
         st.setValue("pkg/dry_run", False)
 
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         assert dlg.channels_edit.text() == "bioconda"
         assert dlg.force_pip.isChecked() is True
         assert dlg.dry_run.isChecked() is False
@@ -985,6 +1007,7 @@ def test_busy_overlay_toggles_on_scan():
 
 def test_profile_picker_filters_rows_by_use_case():
     from PySide6 import QtWidgets
+
     from setup_ready import profiles
     from setup_ready.health import Check, HealthReport, Status
     app = _qapp()
@@ -1005,9 +1028,11 @@ def test_profile_picker_filters_rows_by_use_case():
                     cats.append(w.objectName())
             return cats
 
-        win._profile = profiles.get("ai"); win.render()
+        win._profile = profiles.get("ai")
+        win.render()
         assert "gpu/torch" in categories() and "devices" not in categories()
-        win._profile = profiles.get("acquisition"); win.render()
+        win._profile = profiles.get("acquisition")
+        win.render()
         assert "devices" in categories() and "gpu/torch" not in categories()
         win.close()
     finally:
@@ -1039,7 +1064,7 @@ def test_frozen_pkg_op_refuses_to_target_the_app(monkeypatch):
     try:
         monkeypatch.setattr(sys, "frozen", True, raising=False)
         d = doctor_gui.PackagesDialog(lang="en", auto_refresh=False,
-                                      runner=lambda c, e: 0, env_lister=lambda: [])
+                                      runner=lambda c, e: 0, env_lister=list)
         n_before = len(d._workers)
         d._set_busy(True)
         d._start("list", [sys.executable, "-m", "pip", "list"])   # argv[0] = the frozen app itself
@@ -1053,7 +1078,9 @@ def test_frozen_pkg_op_refuses_to_target_the_app(monkeypatch):
 
 def test_pick_python_builds_a_versioned_install_remedy(monkeypatch):
     import platform
+
     from PySide6 import QtWidgets
+
     from setup_ready import remedies
     app = _qapp()
     try:
@@ -1092,7 +1119,7 @@ def test_dialog_select_python_selects_matching_combo_item():
         # runner stub: selecting a target lists its packages. On a machine with registered conda
         # envs the last combo item is a conda env, and without the stub that ran a real
         # `conda list` and the offscreen suite hung in close().
-        d = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, env_lister=lambda: [],
+        d = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, env_lister=list,
                                       runner=lambda c, e: 0)
         n = d.env_combo.count()
         assert n >= 1
@@ -1178,7 +1205,7 @@ def test_start_prunes_finished_workers_so_the_reused_dialog_does_not_grow():
     try:
         win = doctor_gui.DoctorWindow()
         d = doctor_gui.PackagesDialog(lang="en", parent=win, auto_refresh=False,
-                                      runner=lambda c, e: 0, env_lister=lambda: [])
+                                      runner=lambda c, e: 0, env_lister=list)
         win._pkg_dialog = d
 
         class _Dead:                                         # a stand-in finished worker
@@ -1200,7 +1227,7 @@ def test_open_packages_dialog_retranslates_on_language_switch():
     try:
         win = doctor_gui.DoctorWindow()
         d = doctor_gui.PackagesDialog(lang="ko", parent=win, auto_refresh=False,
-                                      runner=lambda c, e: 0, env_lister=lambda: [])
+                                      runner=lambda c, e: 0, env_lister=list)
         d.show()
         win._pkg_dialog = d
         assert d.windowTitle() == "패키지"                    # built Korean
@@ -1218,7 +1245,7 @@ def test_cross_window_install_mutual_exclusion():
     try:
         win = doctor_gui.DoctorWindow()
         d = doctor_gui.PackagesDialog(lang="en", parent=win, auto_refresh=False,
-                                      runner=lambda c, e: 0, env_lister=lambda: [])
+                                      runner=lambda c, e: 0, env_lister=list)
         d.show()
         win._pkg_dialog = d
 
@@ -1247,7 +1274,7 @@ def test_dialog_close_and_reject_release_the_cross_window_lock():
         for teardown in ("close", "reject"):
             win = doctor_gui.DoctorWindow()
             d = doctor_gui.PackagesDialog(lang="en", parent=win, auto_refresh=False,
-                                          runner=lambda c, e: 0, env_lister=lambda: [])
+                                          runner=lambda c, e: 0, env_lister=list)
             d.show()
             win._pkg_dialog = d
             d._set_busy(True)                                # a dialog op holds the lock
@@ -1264,7 +1291,7 @@ def test_main_window_close_tears_down_packages_dialog():
     try:
         win = doctor_gui.DoctorWindow()
         win._pkg_dialog = doctor_gui.PackagesDialog(lang="en", parent=win, auto_refresh=False,
-                                                    runner=lambda c, e: 0, env_lister=lambda: [])
+                                                    runner=lambda c, e: 0, env_lister=list)
         win._pkg_dialog.show()
         win.close()                                          # must propagate to the dialog
         assert win._pkg_dialog._closing is True              # its cancel+wait teardown ran
@@ -1421,7 +1448,7 @@ def test_pypi_search_hit_enables_install():
         body = ('{"info": {"name": "httpx", "version": "0.27.0", "summary": "HTTP client",'
                 ' "home_page": "https://x"}}')
         d = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                      fetcher=lambda url: body, env_lister=lambda: [])
+                                      fetcher=lambda url: body, env_lister=list)
         # This test exercises the PyPI (pip) search path; force pip so the outcome does not depend
         # on the ambient interpreter's backend (a conda default target would take the conda-search
         # branch and never fetch) - deterministic on a conda dev box, plain-venv box, or CI alike.
@@ -1441,7 +1468,7 @@ def test_pypi_search_miss_disables_install():
     app = _qapp()
     try:
         d = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                      fetcher=lambda url: "<html>404</html>", env_lister=lambda: [])
+                                      fetcher=lambda url: "<html>404</html>", env_lister=list)
         d.search_edit.setText("nope")
         d.on_search_pypi()
         _wait_workers(d, app)
@@ -1466,7 +1493,7 @@ def test_export_requirements_writes_file(tmp_path, monkeypatch):
             return 0
 
         d = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=runner,
-                                      env_lister=lambda: [])
+                                      env_lister=list)
         d.on_export_requirements()
         _wait_workers(d, app)
         with open(out, encoding="utf-8") as f:
@@ -1480,7 +1507,7 @@ def test_outdated_marks_latest_column():
     app = _qapp()
     try:
         d = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                      env_lister=lambda: [])
+                                      env_lister=list)
         d._rows = [{"name": "numpy", "version": "2.0"}, {"name": "pandas", "version": "2.0"}]
         d._render_table()
         d._on_done(("outdated", 0, '[{"name": "numpy", "version": "2.5"}]'))
@@ -1498,7 +1525,7 @@ def test_filter_re_renders_installed_table():
     app = _qapp()
     try:
         d = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                      env_lister=lambda: [])
+                                      env_lister=list)
         d._rows = [{"name": "numpy", "version": "1"}, {"name": "pandas", "version": "1"}]
         d._render_table()
         assert d.table.rowCount() == 2
@@ -1514,7 +1541,7 @@ def test_details_renders_pip_show():
     app = _qapp()
     try:
         d = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                      env_lister=lambda: [])
+                                      env_lister=list)
         d._show_details("Name: numpy\nVersion: 2.5\nSummary: arrays\n"
                         "Requires: \nRequired-by: scipy\nLocation: /site\n")
         txt = d.detail.toPlainText()
@@ -1529,7 +1556,7 @@ def test_copy_last_command_to_clipboard():
     app = _qapp()
     try:
         d = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                      env_lister=lambda: [])
+                                      env_lister=list)
         d._last_argv = ["py", "-m", "pip", "list"]
         d.on_copy_command()
         assert QtWidgets.QApplication.clipboard().text() == "py -m pip list"
@@ -1547,7 +1574,7 @@ def test_browse_python_adds_custom_target(tmp_path, monkeypatch):
         monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
                             staticmethod(lambda *a, **k: (str(pyfile), "")))
         d = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                      env_lister=lambda: [])
+                                      env_lister=list)
         n0 = d.env_combo.count()
         d.on_browse_python()
         assert d.env_combo.count() == n0 + 1
@@ -1567,7 +1594,7 @@ def test_browse_rejects_non_python(tmp_path, monkeypatch):
                             staticmethod(lambda *a, **k: (str(junk), "")))
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning", staticmethod(lambda *a, **k: None))
         d = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                      env_lister=lambda: [])
+                                      env_lister=list)
         n0 = d.env_combo.count()
         d.on_browse_python()
         assert d.env_combo.count() == n0                 # not added (not a python interpreter)
@@ -1588,8 +1615,8 @@ def test_browse_rejects_non_python(tmp_path, monkeypatch):
 
 def _conda_target(**over):
     from setup_ready import envtype
-    fields = dict(label="conda: dev", python_exe="/py", kind="conda", backend="conda",
-                  name="dev", prefix="/e", conda_exe="/c", is_base=False, is_shared=False)
+    fields = {"label": "conda: dev", "python_exe": "/py", "kind": "conda", "backend": "conda",
+                  "name": "dev", "prefix": "/e", "conda_exe": "/c", "is_base": False, "is_shared": False}
     fields.update(over)
     return envtype.TargetEnv(**fields)
 
@@ -1598,7 +1625,7 @@ def test_conda_install_dispatch(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target(
             prefix="/opt/conda/envs/dev", conda_exe="/opt/conda/bin/conda"))
         calls = []
@@ -1621,7 +1648,7 @@ def test_uninstall_uses_conda_remove(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         monkeypatch.setattr(dlg, "_selected_names", lambda: ["numpy"])
         # on_uninstall PRESERVES its existing confirm dialog for both backends - approve it.
@@ -1645,7 +1672,7 @@ def test_base_env_refuses_mutating(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target(
             label="conda: base", kind="conda-base", name="base", prefix="/opt/conda",
             is_base=True, is_shared=True))
@@ -1664,7 +1691,7 @@ def test_conda_dry_run_dispatches_preview_and_stashes_pending(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         calls = []
         dlg._run = lambda kind, argv: calls.append((kind, argv))
@@ -1687,7 +1714,7 @@ def test_conda_update_dispatch_on_upgrade(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         monkeypatch.setattr(dlg, "_selected_names", lambda: ["numpy", "pandas"])
         calls = []
@@ -1708,7 +1735,7 @@ def test_conda_update_all_dispatch_on_upgrade_outdated(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         dlg._outdated = {"numpy": "2.0"}
         calls = []
@@ -1729,7 +1756,7 @@ def test_install_curated_conda_dispatch(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         name, cb, _v = dlg._curated[0]
         cb.setChecked(True)
@@ -1752,7 +1779,7 @@ def test_pip_into_conda_confirm_blocks_install_when_declined(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         dlg.force_pip.setChecked(True)              # conda-kind target, forced to the pip backend
         assert dlg._backend() == "pip"
@@ -1773,7 +1800,7 @@ def test_pip_into_conda_confirm_allows_install_when_accepted(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         dlg.force_pip.setChecked(True)
         monkeypatch.setattr(QtWidgets.QMessageBox, "question",
@@ -1796,7 +1823,7 @@ def test_invalid_conda_spec_rejected(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning", staticmethod(lambda *a, **k: None))
         calls = []
@@ -1814,7 +1841,7 @@ def test_pip_install_spec_dispatch_unchanged(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target(
             label="venv: x", kind="venv", backend="pip", name=None,
             prefix="/venvx", conda_exe=None))
@@ -1840,7 +1867,7 @@ def test_pip_into_conda_confirm_wired_into_curated_and_upgrade_paths(monkeypatch
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         dlg.force_pip.setChecked(True)              # conda-kind target, forced to the pip backend
         assert dlg._backend() == "pip"
@@ -1891,7 +1918,7 @@ def test_refresh_uses_conda_list_for_conda_target(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         calls = []
         dlg._run = lambda kind, argv: calls.append((kind, argv))
@@ -1911,7 +1938,7 @@ def test_refresh_pip_target_still_uses_list(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target(
             label="venv: x", kind="venv", backend="pip", name=None,
             prefix="/venvx", conda_exe=None))
@@ -1932,7 +1959,7 @@ def test_conda_list_result_populates_table():
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         out = '[{"name":"numpy","version":"2.1","channel":"conda-forge"}]'
         dlg._on_done(("conda-list", 0, out))
         assert dlg._rows == [{"name": "numpy", "version": "2.1"}]
@@ -1949,7 +1976,7 @@ def test_conda_list_mixed_env_logs_note():
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         out = ('[{"name":"numpy","version":"2.1","channel":"conda-forge"},'
                '{"name":"requests","version":"2.31","channel":"pypi"}]')
         dlg._on_done(("conda-list", 0, out))
@@ -1963,7 +1990,7 @@ def test_cancel_suppresses_chained_refresh(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         calls = []
         monkeypatch.setattr(dlg, "_start", lambda kind, argv: calls.append(kind))
         dlg._busy = True
@@ -1981,7 +2008,7 @@ def test_conda_preview_yes_starts_apply_and_clears_pending(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(QtWidgets.QMessageBox, "question",
                             staticmethod(lambda *a, **k: QtWidgets.QMessageBox.Yes))
         pending = ["/c", "install", "--name", "dev", "--yes", "--json", "numpy"]
@@ -2006,7 +2033,7 @@ def test_conda_preview_no_clears_pending_and_stops_busy(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(QtWidgets.QMessageBox, "question",
                             staticmethod(lambda *a, **k: QtWidgets.QMessageBox.No))
         dlg._pending_argv = ["/c", "install", "numpy"]
@@ -2027,7 +2054,7 @@ def test_conda_apply_success_logs_done_and_chains_conda_list(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         calls = []
         monkeypatch.setattr(dlg, "_start", lambda kind, argv: calls.append((kind, argv)))
@@ -2047,7 +2074,7 @@ def test_conda_apply_failure_logs_op_failed_and_still_chains(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         calls = []
         monkeypatch.setattr(dlg, "_start", lambda kind, argv: calls.append((kind, argv)))
@@ -2065,7 +2092,7 @@ def test_pip_install_success_still_chains_pip_list(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         calls = []
         monkeypatch.setattr(dlg, "_start", lambda kind, argv: calls.append((kind, argv)))
         dlg._on_done(("install", 0, "done"))
@@ -2085,7 +2112,7 @@ def test_conda_search_dispatch(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         calls = []
         dlg._run = lambda kind, argv: calls.append((kind, argv))
@@ -2107,7 +2134,7 @@ def test_pip_search_dispatch_unchanged(monkeypatch):
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
                                         fetcher=lambda url: "<html>404</html>",
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target(
             label="venv: x", kind="venv", backend="pip", name=None,
             prefix="/venvx", conda_exe=None))
@@ -2126,7 +2153,7 @@ def test_conda_search_hit_renders_result():
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         dlg._on_done(("conda-search", 0,
                       '{"numpy":[{"version":"2.1","build":"py312_0","channel":"conda-forge"}]}'))
         assert "numpy" in dlg.search_result.text()
@@ -2141,7 +2168,7 @@ def test_conda_search_miss_renders_not_on_conda():
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         dlg._on_done(("conda-search", 1,
                       '{"error":"nope","exception_name":"PackagesNotFoundError"}'))
         assert dlg.search_result.text() == dlg._t("pkg.not_on_conda")
@@ -2155,7 +2182,7 @@ def test_conda_cache_info_dispatch(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         calls = []
         dlg._run = lambda kind, argv: calls.append((kind, argv))
@@ -2175,7 +2202,7 @@ def test_conda_cache_purge_dispatch(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         monkeypatch.setattr(QtWidgets.QMessageBox, "question",
                             staticmethod(lambda *a, **k: QtWidgets.QMessageBox.Yes))
@@ -2198,7 +2225,7 @@ def test_conda_cache_purge_declined_dispatches_nothing(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_target", lambda: _conda_target())
         monkeypatch.setattr(QtWidgets.QMessageBox, "question",
                             staticmethod(lambda *a, **k: QtWidgets.QMessageBox.No))
@@ -2215,7 +2242,7 @@ def test_run_sets_solving_status_for_conda_kind_only(monkeypatch):
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         monkeypatch.setattr(dlg, "_start", lambda kind, argv: None)   # no real worker/subprocess
         dlg._run("conda-apply", ["/c", "install", "numpy"])
         assert dlg.status.text() == dlg._t("pkg.solving")
@@ -2231,7 +2258,7 @@ def test_set_busy_false_clears_status():
     app = _qapp()
     try:
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
-                                        env_lister=lambda: [])
+                                        env_lister=list)
         dlg.status.setText(dlg._t("pkg.solving"))
         dlg._set_busy(False)
         assert dlg.status.text() == ""
@@ -2257,7 +2284,7 @@ def test_packages_run_logs_doctor_busy_key_not_hardcoded(monkeypatch):
         class _Parent:
             _busy = True                             # the doctor is running its own op
         d = doctor_gui.PackagesDialog(lang="en", runner=lambda c, e: 0,
-                                      auto_refresh=False, env_lister=lambda: [])
+                                      auto_refresh=False, env_lister=list)
         monkeypatch.setattr(d, "parent", lambda: _Parent())
         logged = []
         monkeypatch.setattr(d, "_log", lambda s: logged.append(s))
@@ -2276,7 +2303,7 @@ def test_packages_run_logs_doctor_busy_key_not_hardcoded(monkeypatch):
 def test_env_dialog_constructs_and_picker_runs():
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         assert d.env_combo.count() >= 1                 # at least the running interpreter
         calls = []
         d._run = lambda kind, argv: calls.append((kind, argv))
@@ -2291,7 +2318,7 @@ def test_env_dialog_constructs_and_picker_runs():
 def test_env_dialog_run_respects_busy():
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._busy = True
         started = []
         d._start = lambda kind, argv: started.append(kind)
@@ -2305,7 +2332,7 @@ def test_env_dialog_run_respects_busy():
 def test_env_dialog_unknown_kind_logs_and_releases_busy():
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._busy = True
         logged = []
         d._log = lambda text: logged.append(text)
@@ -2330,7 +2357,7 @@ def test_env_dialog_inherits_worker_dialog_mixin():
 def test_env_dialog_low_disk_detection(tmp_path, monkeypatch):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
 
         class _Usage:
             free = 10 * 1024 * 1024   # well under the 500 MB floor
@@ -2352,7 +2379,7 @@ def test_env_dialog_low_disk_detection(tmp_path, monkeypatch):
 def test_env_dialog_offer_delete_partial_noop_without_new_prefix():
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._new_prefix = None
         started = []
         d._run = lambda kind, argv, status="pkg.creating": started.append(kind)
@@ -2367,7 +2394,7 @@ def test_env_dialog_offer_delete_partial_noop_without_new_prefix():
 def test_env_dialog_on_cancel_and_close_drop_clone_tmp(tmp_path):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         tmp_file = tmp_path / "req.txt"
         tmp_file.write_text("numpy\n")
         d._clone_tmp = str(tmp_file)
@@ -2383,7 +2410,7 @@ def test_env_dialog_deleter_seam_used_by_start_delete():
     try:
         deleted = []
         d = doctor_gui.EnvironmentsDialog(
-            lang="en", runner=lambda c, e: 0, env_lister=lambda: [],
+            lang="en", runner=lambda c, e: 0, env_lister=list,
             deleter=lambda target: deleted.append(target) or (True, ""))
         done = []
         d._on_delete_done = lambda res: done.append(res)
@@ -2406,7 +2433,7 @@ def test_start_delete_resets_stale_cancelled_flag():
     app = _qapp()
     try:
         d = doctor_gui.EnvironmentsDialog(
-            lang="en", runner=lambda c, e: 0, env_lister=lambda: [],
+            lang="en", runner=lambda c, e: 0, env_lister=list,
             deleter=lambda target: (True, ""))
         d._cancelled = True                          # stale flag from an earlier cancelled op
         d._start_delete("/some/venv")
@@ -2424,7 +2451,7 @@ def test_on_delete_done_cancelled_branch_releases_busy():
     # and cannot be undone - it must release _busy rather than strand the single-flight lock.
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._set_busy(True)
         d._cancelled = True
         d._on_delete_done((True, ""))
@@ -2442,7 +2469,7 @@ def test_create_venv_dispatch_and_validate_chain(monkeypatch, tmp_path):
         target = str(tmp_path / "newvenv")
         base = tmp_path / ("python.exe" if os.name == "nt" else "python")
         base.write_text("")
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="base", python_exe=str(base), kind="venv", backend="pip",
             name=None, prefix=str(tmp_path / "base"), conda_exe=None,
@@ -2466,7 +2493,7 @@ def test_create_venv_dispatch_and_validate_chain(monkeypatch, tmp_path):
 def test_venv_create_done_chains_validate(monkeypatch):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._new_prefix = "/e"
         d._new_kind = "venv"
         started = []
@@ -2486,7 +2513,7 @@ def test_venv_create_without_pip_and_default_dir(monkeypatch, tmp_path):
         base = tmp_path / ("python.exe" if os.name == "nt" else "python")
         base.write_text("")
         monkeypatch.setenv("WORKON_HOME", str(tmp_path / "wh"))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="base", python_exe=str(base), kind="venv", backend="pip",
             name=None, prefix=str(tmp_path / "base"), conda_exe=None,
@@ -2515,7 +2542,7 @@ def test_create_venv_missing_target_dir_warns_no_dispatch(monkeypatch, tmp_path)
         base.write_text("")
         monkeypatch.setattr(os, "getcwd", lambda: str(tmp_path))
         monkeypatch.setenv("WORKON_HOME", "")
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="base", python_exe=str(base), kind="venv", backend="pip",
             name=None, prefix=str(tmp_path / "base"), conda_exe=None,
@@ -2541,7 +2568,7 @@ def test_create_venv_nonwritable_parent_warns_no_dispatch(monkeypatch, tmp_path)
         base = tmp_path / ("python.exe" if os.name == "nt" else "python")
         base.write_text("")
         target = str(tmp_path / "missingparent" / "newvenv")
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="base", python_exe=str(base), kind="venv", backend="pip",
             name=None, prefix=str(tmp_path / "base"), conda_exe=None,
@@ -2570,7 +2597,7 @@ def test_create_venv_populated_target_refused(monkeypatch, tmp_path):
         target = tmp_path / "populated"
         target.mkdir()
         (target / "somefile.txt").write_text("x")
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="base", python_exe=str(base), kind="venv", backend="pip",
             name=None, prefix=str(tmp_path / "base"), conda_exe=None,
@@ -2593,7 +2620,7 @@ def test_create_venv_populated_target_refused(monkeypatch, tmp_path):
 def test_venv_create_failure_offers_delete_partial(monkeypatch):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._new_prefix = "/e"
         d._new_kind = "venv"
         offered = []
@@ -2615,7 +2642,7 @@ def test_create_conda_dispatch_includes_pip_and_python(monkeypatch):
     app = _qapp()
     try:
         d = doctor_gui.EnvironmentsDialog(lang="en", parent=None, runner=lambda c, e: 0,
-                                          env_lister=lambda: [])
+                                          env_lister=list)
         d._conda_exe = "/opt/conda/bin/conda"
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="conda: base", python_exe="/py", kind="conda-base", backend="conda",
@@ -2647,7 +2674,7 @@ def test_create_conda_rejects_reserved_name(monkeypatch):
         warned = []
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                             staticmethod(lambda *a, **k: warned.append(a)))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._conda_exe = "/opt/conda/bin/conda"
         d.name_edit.setText("base")                            # reserved -> valid_env_name False
         calls = []
@@ -2666,7 +2693,7 @@ def test_create_conda_rejects_bad_name(monkeypatch):
         warned = []
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                             staticmethod(lambda *a, **k: warned.append(a)))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._conda_exe = "/opt/conda/bin/conda"
         d.name_edit.setText("bad name!")                       # spaces/shell chars -> invalid
         calls = []
@@ -2686,7 +2713,7 @@ def test_create_conda_no_conda_steers_to_venv(monkeypatch):
         warned = []
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                             staticmethod(lambda *a, **k: warned.append(a)))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._conda_exe = None
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="current", python_exe="/py", kind="system", backend="pip",
@@ -2735,7 +2762,7 @@ def test_create_conda_bad_python_version_refused(monkeypatch):
         warned = []
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                             staticmethod(lambda *a, **k: warned.append(a)))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._conda_exe = "/opt/conda/bin/conda"
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="conda: base", python_exe="/py", kind="conda-base", backend="conda",
@@ -2761,7 +2788,7 @@ def test_create_conda_blank_python_version_refused(monkeypatch):
         warned = []
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                             staticmethod(lambda *a, **k: warned.append(a)))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._conda_exe = "/opt/conda/bin/conda"
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="conda: base", python_exe="/py", kind="conda-base", backend="conda",
@@ -2783,7 +2810,7 @@ def test_create_conda_blank_python_version_refused(monkeypatch):
 def test_conda_create_done_ok_chains_validate(monkeypatch):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._new_prefix = "/opt/conda/envs/fresh"
         d._new_kind = "conda"
         started = []
@@ -2801,7 +2828,7 @@ def test_conda_create_done_ok_chains_validate(monkeypatch):
 def test_conda_create_done_fail_offers_delete_partial(monkeypatch):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._new_prefix = "/opt/conda/envs/fresh"
         d._new_kind = "conda"
         offered = []
@@ -2826,7 +2853,7 @@ def test_delete_conda_dispatches_env_remove(monkeypatch):
     try:
         monkeypatch.setattr(QtWidgets.QMessageBox, "question",
                             staticmethod(lambda *a, **k: QtWidgets.QMessageBox.Yes))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="conda: dev", python_exe="/py", kind="conda", backend="conda",
             name="dev", prefix="/opt/conda/envs/dev", conda_exe="/opt/conda/bin/conda",
@@ -2854,7 +2881,7 @@ def test_delete_conda_refuses_when_no_conda_exe(monkeypatch):
                             staticmethod(lambda *a, **k: warned.append(a)))
         monkeypatch.setattr(QtWidgets.QMessageBox, "question",
                             staticmethod(lambda *a, **k: QtWidgets.QMessageBox.Yes))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="conda: dev", python_exe="/py", kind="conda", backend="conda",
             name="dev", prefix="/opt/conda/envs/dev", conda_exe=None,   # F-safety-2: exe is None
@@ -2876,7 +2903,7 @@ def test_delete_wires_active_target_prefix(monkeypatch, tmp_path):
     try:
         monkeypatch.setattr(QtWidgets.QMessageBox, "question",
                             staticmethod(lambda *a, **k: QtWidgets.QMessageBox.Yes))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         prefix = str(tmp_path / "v")
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="venv: v", python_exe="/py", kind="venv", backend="pip",
@@ -2903,7 +2930,7 @@ def test_delete_venv_uses_fsworker_and_repopulates(monkeypatch, tmp_path):
         monkeypatch.setattr(QtWidgets.QMessageBox, "question",
                             staticmethod(lambda *a, **k: QtWidgets.QMessageBox.Yes))
         deleted = []
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [],
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list,
                                           deleter=lambda t: (deleted.append(t) or (True, "")))
         prefix = str(tmp_path / "v")
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
@@ -2927,7 +2954,7 @@ def test_delete_empty_confirm_never_arms(monkeypatch):
         warned = []
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                             staticmethod(lambda *a, **k: warned.append(a)))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="venv: v", python_exe="/py", kind="venv", backend="pip",
             name="v", prefix="/home/u/.virtualenvs/v", conda_exe=None,
@@ -2952,7 +2979,7 @@ def test_delete_venv_guard_refusal_blocks_dispatch(monkeypatch):
         warned = []
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                             staticmethod(lambda *a, **k: warned.append(a)))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="venv: v", python_exe="/py", kind="venv", backend="pip",
             name="v", prefix="/home/u/.virtualenvs/v", conda_exe=None,
@@ -2978,7 +3005,7 @@ def test_delete_conda_guard_refusal_blocks_dispatch(monkeypatch):
         warned = []
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                             staticmethod(lambda *a, **k: warned.append(a)))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="conda: dev", python_exe="/py", kind="conda", backend="conda",
             name="dev", prefix="/opt/conda/envs/dev", conda_exe="/opt/conda/bin/conda",
@@ -3001,7 +3028,7 @@ def test_delete_conda_guard_refusal_blocks_dispatch(monkeypatch):
 def test_clone_conda_uses_clone_flag(monkeypatch):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._conda_exe = "/opt/conda/bin/conda"
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="conda: dev", python_exe="/py", kind="conda", backend="conda",
@@ -3023,7 +3050,7 @@ def test_clone_conda_uses_clone_flag(monkeypatch):
 def test_clone_venv_chain_freeze_create_install(monkeypatch, tmp_path):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         target = str(tmp_path / "copy")
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="venv: v", python_exe="/src/py", kind="venv", backend="pip",
@@ -3064,7 +3091,7 @@ def test_clone_venv_lock_blocked_leaves_no_temp(monkeypatch, tmp_path):
     # mkstemp'd-then-orphaned: reachable now that Task 20 wired _other_dialog_busy into the lock.
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="venv: v", python_exe="/src/py", kind="venv", backend="pip",
             name="v", prefix="/src", conda_exe=None, is_base=False, is_shared=False))
@@ -3098,7 +3125,7 @@ def test_export_conda_writes_yaml_atomically(monkeypatch, tmp_path):
                 emit("- python=3.12")
             return 0
 
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=runner, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=runner, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="conda: dev", python_exe="/py", kind="conda", backend="conda",
             name="dev", prefix="/e", conda_exe="/opt/conda/bin/conda",
@@ -3123,7 +3150,7 @@ def test_export_conda_argv_from_history_and_no_builds(monkeypatch, tmp_path):
         out = str(tmp_path / "environment.yml")
         monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
                             staticmethod(lambda *a, **k: (out, "")))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="conda: dev", python_exe="/py", kind="conda", backend="conda",
             name="dev", prefix="/e", conda_exe="/opt/conda/bin/conda",
@@ -3159,7 +3186,7 @@ def test_export_venv_writes_freeze_body_atomically(monkeypatch, tmp_path):
             emit("numpy==2.1")
             return 0
 
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=runner, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=runner, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="venv: v", python_exe="/src/py", kind="venv", backend="pip",
             name="v", prefix="/src", conda_exe=None, is_base=False, is_shared=False))
@@ -3181,7 +3208,7 @@ def test_export_cancel_writes_nothing(monkeypatch, tmp_path):
     try:
         monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
                             staticmethod(lambda *a, **k: ("", "")))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="conda: dev", python_exe="/py", kind="conda", backend="conda",
             name="dev", prefix="/e", conda_exe="/opt/conda/bin/conda",
@@ -3199,7 +3226,7 @@ def test_export_cancel_writes_nothing(monkeypatch, tmp_path):
 def test_export_empty_body_logs_error_no_write(tmp_path):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         out = str(tmp_path / "environment.yml")
         d._export_path = out
         logged = []
@@ -3224,7 +3251,7 @@ def test_import_yaml_new_env_uses_create_file(monkeypatch, tmp_path):
         yml.write_text("name: dev\n")
         monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
                             staticmethod(lambda *a, **k: (str(yml), "")))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._conda_exe = "/opt/conda/bin/conda"
         d.name_edit.setText("")                                # no name -> YAML names it
         calls = []
@@ -3250,7 +3277,7 @@ def test_import_yaml_no_conda_steers_to_warning(monkeypatch, tmp_path):
         warned = []
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                             staticmethod(lambda *a, **k: warned.append(a)))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._conda_exe = None                                    # F-B.2: no conda -> steer, don't crash
         calls = []
         d._run = lambda kind, argv: calls.append((kind, argv))
@@ -3358,7 +3385,7 @@ def test_import_txt_venv_chain(monkeypatch, tmp_path):
         target = str(tmp_path / "imported")
         monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
                             staticmethod(lambda *a, **k: (str(req), "")))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="current", python_exe="/base/py", kind="venv", backend="pip",
             name=None, prefix="/base", conda_exe=None, is_base=False, is_shared=False))
@@ -3392,7 +3419,7 @@ def test_import_txt_empty_target_dir_warns(monkeypatch, tmp_path):
         warned = []
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                             staticmethod(lambda *a, **k: warned.append(a)))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="current", python_exe="/base/py", kind="venv", backend="pip",
             name=None, prefix="/base", conda_exe=None, is_base=False, is_shared=False))
@@ -3417,7 +3444,7 @@ def test_import_txt_into_current_env(monkeypatch, tmp_path):
         sel_py.write_text("")                              # must be a real file for the isfile guard
         monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
                             staticmethod(lambda *a, **k: (str(req), "")))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="current", python_exe=str(sel_py), kind="venv", backend="pip",
             name=None, prefix=str(tmp_path), conda_exe=None, is_base=False, is_shared=False))
@@ -3446,7 +3473,7 @@ def test_import_txt_into_current_env_missing_python_warns(monkeypatch, tmp_path)
         warned = []
         monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                             staticmethod(lambda *a, **k: warned.append(a)))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         monkeypatch.setattr(d, "_source_target", lambda: doctor_gui.envtype.TargetEnv(
             label="current", python_exe=str(tmp_path / "gone-py"), kind="venv", backend="pip",
             name=None, prefix=str(tmp_path), conda_exe=None, is_base=False, is_shared=False))
@@ -3468,7 +3495,7 @@ def test_import_missing_file_refused(monkeypatch, tmp_path):
         ghost = str(tmp_path / "gone.yml")                    # picked but never actually created
         monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
                             staticmethod(lambda *a, **k: (ghost, "")))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._conda_exe = "/opt/conda/bin/conda"
         calls = []
         d._run = lambda kind, argv: calls.append((kind, argv))
@@ -3485,7 +3512,7 @@ def test_import_cancelled_dialog_no_dispatch(monkeypatch):
     try:
         monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
                             staticmethod(lambda *a, **k: ("", "")))
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         calls = []
         d._run = lambda kind, argv: calls.append((kind, argv))
         d.on_import()
@@ -3498,7 +3525,7 @@ def test_import_cancelled_dialog_no_dispatch(monkeypatch):
 def test_conda_import_done_ok_chains_validate_when_prefix_known(monkeypatch):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._new_prefix = "/opt/conda/envs/dev"
         d._new_kind = "conda"
         started = []
@@ -3515,7 +3542,7 @@ def test_conda_import_done_ok_chains_validate_when_prefix_known(monkeypatch):
 def test_conda_import_done_ok_without_prefix_populates_and_releases(monkeypatch):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._new_prefix = None                                   # YAML named its own env
         d._new_kind = "conda"
         started = []
@@ -3537,7 +3564,7 @@ def test_conda_import_done_ok_without_prefix_populates_and_releases(monkeypatch)
 def test_venv_import_create_failure_offers_delete_partial(monkeypatch):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._new_prefix = "/e"
         d._new_kind = "venv"
         offered = []
@@ -3556,7 +3583,7 @@ def test_venv_import_create_failure_offers_delete_partial(monkeypatch):
 def test_venv_import_install_failure_offers_delete_partial(monkeypatch):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         d._new_prefix = "/e"
         d._new_kind = "venv"
         offered = []
@@ -3575,7 +3602,7 @@ def test_venv_import_install_failure_offers_delete_partial(monkeypatch):
 def test_req_install_done_logs_and_populates_no_delete_offer(monkeypatch):
     app = _qapp()
     try:
-        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=lambda: [])
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
         offered = []
         d._offer_delete_partial = lambda: offered.append(True)
         populated = []
@@ -3597,3 +3624,201 @@ def test_req_install_done_logs_and_populates_no_delete_offer(monkeypatch):
         d.close()
     finally:
         app.processEvents()
+
+
+# --- quality pass: honest confirm text, guards, failure surfacing ---------- #
+
+def test_confirm_text_is_the_exact_command_the_worker_runs():
+    from setup_ready import remedies
+    from setup_ready.remedies import CONDA_ENV, VENV_LABEL, Remedy
+    venv_txt = doctor_gui.remedy_cmd_text(Remedy("v", VENV_LABEL, "x"))
+    create, install = remedies.venv_label_steps(["<python3.12>"])
+    assert venv_txt == " ".join(create) + " && " + " ".join(install)
+    assert remedies.label_venv_dir() in venv_txt and "-m pip install --upgrade" in venv_txt
+
+    ran = []
+    w = doctor_gui.RemedyWorker(Remedy("c", CONDA_ENV, "x", conda_exe="/c/conda"),
+                                runner=lambda cmd, emit: (ran.append(cmd), 0)[1])
+    w.run()
+    shown = doctor_gui.remedy_cmd_text(Remedy("c", CONDA_ENV, "x", conda_exe="/c/conda"))
+    assert shown == " && ".join(" ".join(c) for c in ran)
+
+
+def test_pip_only_installs_refuse_a_base_env(monkeypatch, tmp_path):
+    app = _qapp()
+    from PySide6 import QtWidgets
+    try:
+        dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
+                                        env_lister=list)
+        monkeypatch.setattr(dlg, "_target", lambda: _conda_target(is_base=True, is_shared=True))
+        warned, ran = [], []
+        monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                            staticmethod(lambda *a, **k: warned.append(a)))
+        monkeypatch.setattr(dlg, "_run", lambda kind, argv: ran.append(kind))
+        req = tmp_path / "requirements.txt"
+        req.write_text("numpy\n", encoding="utf-8")
+        monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
+                            staticmethod(lambda *a, **k: (str(req), "")))
+        dlg._search_hit = {"name": "numpy", "version": "2", "summary": ""}
+        dlg.on_install_search_hit()
+        dlg.on_install_requirements()
+        assert ran == [] and len(warned) == 2           # both refused, both explained
+        dlg.close()
+    finally:
+        app.processEvents()
+
+
+def test_an_exception_in_on_done_releases_the_dialog(monkeypatch):
+    app = _qapp()
+    try:
+        dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False, runner=lambda c, e: 0,
+                                        env_lister=list)
+        dlg._set_busy(True)
+
+        def boom(res):
+            raise KeyError("unexpected")
+
+        monkeypatch.setattr(dlg, "_on_done", boom)
+        dlg._on_done_safe(("list", 0, ""))
+        assert dlg._busy is False and "KeyError" in dlg.log.toPlainText()
+        dlg.close()
+    finally:
+        app.processEvents()
+
+
+def test_excepthook_surfaces_slot_errors_in_the_window(monkeypatch):
+    import sys
+
+    app = _qapp()
+    from PySide6 import QtWidgets
+    win = doctor_gui.DoctorWindow()
+    shown = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "critical",
+                        staticmethod(lambda *a, **k: shown.append(a[2])))
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)    # restored after the test
+    try:
+        hook = doctor_gui._install_excepthook(win)
+        assert sys.excepthook is hook
+        try:
+            raise ValueError("slot blew up")
+        except ValueError as e:
+            hook(type(e), e, e.__traceback__)
+        assert "slot blew up" in win.log.toPlainText()
+        assert shown == ["ValueError: slot blew up"]
+    finally:
+        win._closing = True
+        win.close()
+        app.processEvents()
+
+
+def test_delete_guard_fails_closed_when_the_install_target_is_unknown(monkeypatch):
+    app = _qapp()
+    win = doctor_gui.DoctorWindow()
+    try:
+        class Broken:
+            def isVisible(self):
+                return True
+
+            def _target(self):
+                raise RuntimeError("combo torn down")
+
+        win._pkg_dialog = Broken()
+        with pytest.raises(RuntimeError):
+            win._packages_target_prefix()        # propagates -> the delete that asked aborts
+    finally:
+        win._pkg_dialog = None
+        win._closing = True
+        win.close()
+        app.processEvents()
+
+
+def test_requirements_import_refuses_a_base_env(monkeypatch, tmp_path):
+    app = _qapp()
+    from PySide6 import QtWidgets
+    try:
+        d = doctor_gui.EnvironmentsDialog(lang="en", runner=lambda c, e: 0, env_lister=list)
+        monkeypatch.setattr(d, "_source_target",
+                            lambda: _conda_target(is_base=True, is_shared=True))
+        warned, ran = [], []
+        monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                            staticmethod(lambda *a, **k: warned.append(a)))
+        monkeypatch.setattr(d, "_run", lambda kind, argv: ran.append(kind))
+        d.import_into.setChecked(True)
+        d._import_requirements(str(tmp_path / "requirements.txt"))
+        assert ran == [] and len(warned) == 1
+        d.close()
+    finally:
+        app.processEvents()
+
+
+def test_pkg_worker_streams_a_real_child_process():
+    import sys
+    _qapp()
+    w = doctor_gui.PkgWorker("list", [sys.executable, "-c", "print('alpha'); print('beta')"])
+    got = []
+    w.done.connect(got.append)
+    w.run()                                             # synchronous: exercises the Popen path
+    kind, rc, text = got[0]
+    assert (kind, rc) == ("list", 0)
+    assert text.splitlines()[1:] == ["alpha", "beta"]   # line 0 is the "$ cmd" echo
+
+
+def test_pkg_worker_reports_a_missing_executable():
+    _qapp()
+    w = doctor_gui.PkgWorker("install", ["no-such-exe-setup-ready-test"])
+    got = []
+    w.done.connect(got.append)
+    w.run()
+    _kind, rc, text = got[0]
+    assert rc == 1 and "error:" in text
+
+
+def test_torch_remedy_adds_the_detected_wheel_index(monkeypatch):
+    _qapp()
+    from setup_ready import doctor
+    from setup_ready.remedies import TORCH, Remedy
+    monkeypatch.setattr(doctor, "detect", lambda: {"recommended": {"index_url": "https://idx/cu128"}})
+    ran = []
+    w = doctor_gui.RemedyWorker(Remedy("t", TORCH, "x", argv=["py", "-m", "pip", "install", "torch"]),
+                                runner=lambda cmd, emit: (ran.append(cmd), 0)[1])
+    codes = []
+    w.finished_rc.connect(codes.append)
+    w.run()
+    assert ran == [["py", "-m", "pip", "install", "torch", "--index-url", "https://idx/cu128"]]
+    assert codes == [0]
+
+
+def test_background_workers_turn_errors_into_results():
+    _qapp()
+
+    def boom(*a):
+        raise OSError("offline")
+
+    fetched, deleted, scanned = [], [], []
+    f = doctor_gui.FetchWorker("https://pypi.invalid/x", fetcher=boom)
+    f.done.connect(fetched.append)
+    f.run()
+    d = doctor_gui._FsWorker("/nowhere", deleter=boom)
+    d.done.connect(deleted.append)
+    d.run()
+    s = doctor_gui._EnvScanWorker(boom)
+    s.result.connect(scanned.append)
+    s.run()
+    assert fetched == [(False, "offline")]
+    assert deleted == [(False, "OSError: offline")]
+    assert scanned == [[]]
+
+
+def test_check_worker_reports_a_scan_failure(monkeypatch):
+    _qapp()
+    from setup_ready import doctor
+
+    def broken(**k):
+        raise RuntimeError("health scan process failed (exit 2): boom")
+
+    monkeypatch.setattr(doctor, "build_report", broken)
+    w = doctor_gui.CheckWorker()
+    failed = []
+    w.failed.connect(failed.append)
+    w.run()
+    assert failed == ["RuntimeError: health scan process failed (exit 2): boom"]

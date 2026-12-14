@@ -186,9 +186,9 @@ def test_pick_conda_backend():
     # given conda, prefer a real mamba binary sitting in the same root's bin/Scripts
     sub = "Scripts" if envtype.os.name == "nt" else "bin"
     ext = ".exe" if envtype.os.name == "nt" else ""
-    mamba = envtype._norm("/opt/conda/{}/mamba{}".format(sub, ext))
+    mamba = envtype._norm(f"/opt/conda/{sub}/mamba{ext}")
     isf = lambda p: envtype._norm(p) == mamba
-    exe, flavor = envtype.pick_conda_backend("/opt/conda/condabin/conda", isfile=isf)
+    _exe, flavor = envtype.pick_conda_backend("/opt/conda/condabin/conda", isfile=isf)
     assert flavor == "mamba"
     # no faster solver found -> plain conda
     assert envtype.pick_conda_backend("/opt/conda/condabin/conda", isfile=lambda p: False) == (
@@ -284,8 +284,9 @@ def test_target_dir_ok_for_create_unreadable_dir_fails_closed(monkeypatch):
 
 
 def test_can_delete_venv_happy_and_refusals():
-    from setup_ready import envtype
     import os
+
+    from setup_ready import envtype
     root = "/home/u/.virtualenvs"
     good = root + "/proj"
 
@@ -296,8 +297,8 @@ def test_can_delete_venv_happy_and_refusals():
     isfile = lambda p: p in fs_files
     isdir = lambda p: False       # no conda-meta anywhere
     islink = lambda p: False
-    common = dict(realpath=rp, isfile=isfile, islink=islink, isdir=isdir,
-                  home="/home/u", venv_roots=[root])
+    common = {"realpath": rp, "isfile": isfile, "islink": islink, "isdir": isdir,
+                  "home": "/home/u", "venv_roots": [root]}
 
     ok, key = envtype.can_delete_venv(good, running_prefix="/usr", base_prefix="/usr/base",
                                       **common)
@@ -335,13 +336,14 @@ def test_can_delete_venv_happy_and_refusals():
 
 
 def test_can_delete_conda_happy_and_refusals():
-    from setup_ready import envtype
     import os
+
+    from setup_ready import envtype
     rp = lambda p: p
     env = "/opt/conda/envs/dev"
     meta_dirs = {os.path.join(env, "conda-meta")}
     isdir = lambda p: p in meta_dirs
-    common = dict(conda_root="/opt/conda", realpath=rp, isdir=isdir)
+    common = {"conda_root": "/opt/conda", "realpath": rp, "isdir": isdir}
 
     ok, key = envtype.can_delete_conda(env, "dev", running_prefix="/usr", **common)
     assert ok and key == ""
@@ -372,8 +374,9 @@ def test_can_delete_conda_happy_and_refusals():
 def test_can_delete_venv_fails_closed_without_containment():
     # a forgetful caller that omits venv_roots/project_dir must NOT get an approval: the guard
     # cannot prove containment, so it has to refuse rather than fall through to (True, "").
-    from setup_ready import envtype
     import os
+
+    from setup_ready import envtype
     good = "/home/u/.virtualenvs/proj"
     rp = lambda p: p
     isfile = lambda p: p == os.path.join(good, "pyvenv.cfg")
@@ -388,8 +391,9 @@ def test_can_delete_venv_fails_closed_without_containment():
 def test_can_delete_venv_refuses_home_floor():
     # target IS the home dir (realpath). Give it a root it's (non-strictly) contained under so
     # containment alone would not explain a refusal - only the floor check can.
-    from setup_ready import envtype
     import os
+
+    from setup_ready import envtype
     home = "/home/u"
     rp = lambda p: p
     isfile = lambda p: p == os.path.join(home, "pyvenv.cfg")
@@ -404,8 +408,9 @@ def test_can_delete_venv_refuses_home_floor():
 def test_can_delete_conda_fails_closed_without_running_prefix():
     # a valid-looking, non-base conda env with running_prefix=None must be refused: without the
     # active interpreter's prefix we cannot prove this env is not the one currently running.
-    from setup_ready import envtype
     import os
+
+    from setup_ready import envtype
     env = "/opt/conda/envs/dev"
     rp = lambda p: p
     isdir = lambda p: p == os.path.join(env, "conda-meta")

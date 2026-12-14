@@ -12,7 +12,7 @@ dependencies = []
 
 [project.optional-dependencies]
 gui = ["PySide6>=6.6"]
-dev = ["pytest>=7.0"]
+dev = ["pytest>=7.0", "pytest-cov>=5.0", "ruff>=0.6", "mypy>=1.10"]
 build = ["pyinstaller>=6.0", "opencv-python>=4.8", "pyserial>=3.5"]
 
 [project.scripts]
@@ -24,3 +24,48 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["setup_ready"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 85
+exclude_also = [
+    "if __name__ == .__main__.:",
+    "raise SystemExit\\(main\\(\\)\\)",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "C4", "PIE", "RUF"]
+ignore = [
+    "RUF001",  # the Korean UI strings legitimately contain characters that look like ASCII
+    "RUF005",  # [*a, b] vs a + [b]: both read fine; not worth the churn
+    "SIM105",  # contextlib.suppress is not clearer than try/except/pass at these sites
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E731"]  # small lambda fakes assigned to names keep the tests readable
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src/setup_ready"]
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+# PySide6's stubs omit the unscoped enum aliases (Qt.AlignTop, QMessageBox.Yes, ...) that the
+# GUI uses and PySide6 still resolves at runtime, so Qt is typed as Any. The GUI is covered by
+# the offscreen Qt test suite instead. Same result with or without the [gui] extra installed.
+module = ["PySide6", "PySide6.*", "shiboken6", "shiboken6.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true   # PySide6 ships .pyi stubs; skip those too

@@ -24,7 +24,7 @@ import subprocess
 import sys
 
 from . import winproc
-from .health import DepInfo
+from .health import FEATURES, DepInfo
 
 # Extract an interpreter path (which may contain spaces, e.g. "C:\Program Files\...") from
 # a `py -0p` launcher line - splitting on whitespace corrupts such paths.
@@ -33,12 +33,16 @@ _PYPATH_RE = re.compile(r'([A-Za-z]:\\[^\r\n]*?python(?:w)?\.exe|\\\\[^\r\n]*?py
 
 MIN_PYTHON = (3, 10)
 
-# (distribution, import name) - mirrors health.FEATURES' distributions.
-PROBE_DISTS = [
-    ("numpy", "numpy"), ("scipy", "scipy"), ("opencv-python", "cv2"),
-    ("pyserial", "serial"), ("matplotlib", "matplotlib"), ("mediapipe", "mediapipe"),
-    ("torch", "torch"), ("streamlit", "streamlit"),
-]
+
+def probe_dists() -> list[tuple[str, str]]:
+    """(distribution, import name) for every dependency in health.FEATURES, de-duplicated in
+    order. The child probe script below is generated from this, so the two cannot drift."""
+    seen: dict[str, str] = {}
+    for feat in FEATURES:
+        for dist, imp in feat.dists:
+            seen.setdefault(dist, imp)
+    return list(seen.items())
+
 
 _MARKER = "SETUP_READY_PROBE:"
 
@@ -51,9 +55,7 @@ try:
 except Exception:
     _md = None
 
-DISTS = [("numpy","numpy"),("scipy","scipy"),("opencv-python","cv2"),("pyserial","serial"),
-         ("matplotlib","matplotlib"),("mediapipe","mediapipe"),("torch","torch"),
-         ("streamlit","streamlit")]
+DISTS = __DISTS__
 
 def ver(dist):
     try:
@@ -133,7 +135,7 @@ r = {"ok": True, "version": list(sys.version_info[:3]), "executable": sys.execut
 # leading newline so a target that printed a partial (non-newline-terminated) line at
 # startup cannot fuse onto the marker line
 sys.stdout.write("\nSETUP_READY_PROBE:" + json.dumps(r) + "\n")
-'''
+'''.replace("__DISTS__", repr(probe_dists()))
 
 
 def child_env() -> dict:

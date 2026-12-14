@@ -1,6 +1,9 @@
 """Tests for the environment provisioner / GPU doctor (pure logic, no hardware)."""
 import json
 import sys
+import types
+
+import pytest
 
 from setup_ready import doctor
 from setup_ready.health import Status
@@ -299,7 +302,7 @@ def test_build_plan_system_cuda_manual_when_distro_unknown():
     st = _state(system="Linux", machine="x86_64")
     st["os"]["distro_family"] = "apt"  # but no os_release_id/version -> unknown tag
     plan = doctor.build_plan(st, ["torch"], system_cuda=True)
-    sysact = [a for a in plan.primary if a.step == "system-cuda-toolkit"][0]
+    sysact = next(a for a in plan.primary if a.step == "system-cuda-toolkit")
     assert sysact.manual is True
     assert "$DISTRO" in sysact.command
 
@@ -308,7 +311,7 @@ def test_build_plan_system_cuda_resolved_when_distro_known():
     st = _state(system="Linux", machine="x86_64")
     st["os"].update(distro_family="apt", os_release_id="ubuntu", os_release_version="24.04")
     plan = doctor.build_plan(st, ["torch"], system_cuda=True)
-    sysact = [a for a in plan.primary if a.step == "system-cuda-toolkit"][0]
+    sysact = next(a for a in plan.primary if a.step == "system-cuda-toolkit")
     assert sysact.manual is False
     assert "$" not in sysact.command and "ubuntu2404" in sysact.command
 
@@ -543,12 +546,41 @@ def test_build_report_coerces_sys_executable_to_autoresolve(monkeypatch):
 
 
 def test_build_report_local_when_not_frozen(monkeypatch):
-    # Normal interpreter, no explicit target -> the local report (running interp is the target).
+    # Normal interpreter, no explicit target (or the running interpreter itself) -> the local
+    # report, computed in an isolated child process (never imported into the caller).
     monkeypatch.setattr(doctor, "is_frozen", lambda: False)
-    called = {}
-    monkeypatch.setattr(doctor, "build_local_report",
-                        lambda *a, **k: (called.setdefault("local", True), "LOCAL")[1])
-    assert doctor.build_report(only={"system"}) == "LOCAL" and called["local"]
+    called = []
+    monkeypatch.setattr(doctor, "isolated_local_report",
+                        lambda *a, **k: (called.append(a), "LOCAL")[1])
+    assert doctor.build_report(only={"system"}) == "LOCAL"
+    assert doctor.build_report(python=sys.executable, only={"system"}) == "LOCAL"
+    assert len(called) == 2
+
+
+def test_isolated_local_report_round_trips_the_cli_json():
+    # Real child process: the rebuilt report carries the same checks + i18n handles as in-process.
+    rep = doctor.isolated_local_report(only={"system"})
+    local = doctor.build_local_report(only={"system"})
+    assert [c.name for c in rep.checks] == [c.name for c in local.checks]
+    pv = next(c for c in rep.checks if c.name == "python_version")
+    assert pv.detail_key == "detail.python_version" and pv.detail_args["ver"]
+
+
+def test_isolated_local_report_passes_flags_and_reports_child_failure():
+    seen = {}
+
+    def runner(cmd, **kw):
+        seen["cmd"] = cmd
+        return types.SimpleNamespace(returncode=3, stdout="not json", stderr="Traceback: boom")
+
+    with pytest.raises(RuntimeError, match=r"exit 3.*boom"):
+        doctor.isolated_local_report(probe=True, camera=2, port="COM5",
+                                     only={"devices", "system"}, runner=runner)
+    cmd = seen["cmd"]
+    assert cmd[:4] == [sys.executable, "-m", "setup_ready.doctor", "--json"]
+    assert cmd[cmd.index("--camera") + 1] == "2" and "--probe" in cmd
+    assert cmd[cmd.index("--port") + 1] == "COM5"
+    assert cmd[cmd.index("--only") + 1:] == ["devices", "system"]
 
 
 def test_delegated_report_includes_target_accelerators(monkeypatch):
@@ -608,6 +640,7 @@ def test_verify_target_from_probe(monkeypatch):
 
 def test_run_fix_uses_target_python_version(monkeypatch):
     import types
+
     from setup_ready.health import Check, HealthReport
     calls = []
     monkeypatch.setattr(doctor.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
@@ -629,6 +662,7 @@ def test_elevate_argv_frozen_reruns_binary(monkeypatch):
 
 def test_run_fix_no_target_python_refuses(monkeypatch):
     import types
+
     from setup_ready.health import HealthReport
     calls = []
     monkeypatch.setattr(doctor.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
@@ -639,6 +673,7 @@ def test_run_fix_no_target_python_refuses(monkeypatch):
 
 def test_run_fix_dry_run_does_not_install(monkeypatch):
     import types
+
     from setup_ready.health import Check, HealthReport
     calls = []
     monkeypatch.setattr(doctor.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
@@ -673,3 +708,85 @@ def test_main_json_install_keeps_stdout_pure(capsys, monkeypatch):
     rc = doctor.main(["--json", "--install", "--backend", "cpu"])
     json.loads(capsys.readouterr().out)                   # stdout is still valid JSON
     assert rc == 0
+
+
+def test_fix_failure_makes_the_health_check_exit_nonzero(monkeypatch):
+    # A clean report (exit 0) whose --fix pip install fails must not exit 0.
+    from setup_ready.health import Check, HealthReport
+    rep = HealthReport([Check("dep:acquire:pyserial", "dependencies", Status.WARN,
+                              fix_dists=("pyserial",))])
+    monkeypatch.setattr(doctor, "is_frozen", lambda: False)
+    monkeypatch.setattr(doctor, "build_local_report", lambda *a, **k: rep)
+    monkeypatch.setattr(doctor.subprocess, "call", lambda *a, **k: 3)
+    args = doctor.build_parser().parse_args(["--fix", "--yes", "--json"])
+    assert rep.exit_code() == 0
+    assert doctor._run_health_check(args) == 1
+    monkeypatch.setattr(doctor.subprocess, "call", lambda *a, **k: 0)
+    assert doctor._run_health_check(args) == 0
+
+
+def test_run_actions_reports_a_missing_executable_instead_of_crashing():
+    acts = [doctor.Action(step="x", command="no-such-exe-setup-ready-test",
+                          argv=["no-such-exe-setup-ready-test"])]
+    res = doctor.run_actions(acts, assume_yes=True, dry_run=False, allow_elevate=False)
+    assert res[0]["status"] == "failed" and res[0]["returncode"] == 127
+
+
+def test_channel_override_validates_and_maps_index_urls():
+    assert doctor.channel_override("CU128")["index_url"] == doctor.WHL_BASE + "cu128"
+    assert doctor.channel_override("cpu")["index_url"] == doctor.CPU_INDEX_URL
+    assert doctor.channel_override("mps")["index_url"] is None
+    assert doctor.channel_override("cuda12") is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="UAC relaunch is Windows-only")
+def test_elevate_relaunch_quotes_arguments_like_the_c_runtime(monkeypatch):
+    import ctypes
+    seen = {}
+
+    def fake_shell_execute(hwnd, verb, exe, params, cwd, show):
+        seen["params"] = params
+        return 42
+
+    monkeypatch.setattr(ctypes.windll.shell32, "ShellExecuteW", fake_shell_execute)
+    monkeypatch.setattr(doctor, "is_frozen", lambda: True)
+    monkeypatch.setattr(sys, "argv", ["setup-ready", "--python", "C:\\My Py\\", 'a"b'])
+    assert doctor.elevate_relaunch() is True
+    assert seen["params"] == '--python "C:\\My Py\\\\" a\\"b'
+
+
+@pytest.mark.parametrize("torch_state, ok, phrase", [
+    ({"installed": False}, False, "not installed"),
+    ({"installed": True, "import_error": "DLL load failed"}, False, "fails to import"),
+    ({"installed": True, "version": "2.6", "cuda_available": True, "version_cuda": "12.8",
+      "device_name": "RTX"}, True, "CUDA available"),
+    ({"installed": True, "version": "2.6", "mps_available": True}, True, "MPS available"),
+    ({"installed": True, "version": "2.6"}, True, "CPU; no GPU backend"),
+])
+def test_verify_target_reports_each_torch_state(monkeypatch, capsys, torch_state, ok, phrase):
+    monkeypatch.setattr(doctor.envprobe, "resolve_target_python", lambda explicit: ("/t/py", {}))
+    monkeypatch.setattr(doctor.envprobe, "torch_state_from", lambda probe: dict(torch_state))
+    rc = doctor._verify_target(types.SimpleNamespace(python="/t/py", json=True))
+    out = json.loads(capsys.readouterr().out)
+    assert rc == (0 if ok else 1) and out["ok"] is ok and phrase in out["message"]
+
+
+def test_render_report_lists_gpu_torch_and_plan():
+    state = {
+        "os": {"system": "Linux", "release": "6.8", "machine": "x86_64", "distro_family": "apt",
+               "os_release_id": "ubuntu", "python": "3.12.3", "python_exe": "/usr/bin/python3",
+               "is_admin": False},
+        "gpu": {"has_gpu": True, "gpus": [{"name": "RTX 4090"}], "driver_version": "560.1",
+                "cuda_max": "12.6"},
+        "torch": {"installed": True, "version": "2.6", "version_cuda": None,
+                  "cuda_available": False, "mps_available": True, "device_name": "dev0"},
+        "recommended": {"channel": "cu126", "reason": "driver supports CUDA 12.6"},
+    }
+    plan = doctor.Plan(primary=[doctor.Action(step="install torch", command="pip install torch",
+                                              needs_admin=True, danger=True, rationale="why")],
+                       notes=["a note"])
+    text = doctor.render_report(state, plan)
+    for needle in ("distro        : ubuntu (pkg: apt)", "RTX 4090", "(CUDA CPU build; cuda NOT available)",
+                   "torch device  : dev0", "torch MPS     : available", "[ADMIN] [DANGER]",
+                   "- why", "note: a note"):
+        assert needle in text, needle

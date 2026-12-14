@@ -56,7 +56,7 @@ def _rgb(hexstr):
 
 def _tint(hexstr, alpha):
     r, g, b = _rgb(hexstr)
-    return "rgba({}, {}, {}, {})".format(r, g, b, alpha)
+    return f"rgba({r}, {g}, {b}, {alpha})"
 
 
 def palette(mode):
@@ -78,7 +78,7 @@ def palette(mode):
 
 
 def _rule(selector, body):
-    return "{} {{ {} }}".format(selector, body)
+    return f"{selector} {{ {body} }}"
 
 
 def qss(mode):
@@ -97,17 +97,17 @@ def qss(mode):
               "color:{text}; padding:5px 10px; border-radius:6px; background:transparent;".format(**c)),
         # hover/checked use a soft accent TINT and keep the text+icon dark, so nothing goes invisible
         _rule("QToolButton:hover", "background:{}; color:{};".format(_tint(a, 0.14), c["text"])),
-        _rule("QToolButton:pressed", "background:{};".format(_tint(a, 0.22))),
-        _rule("QToolButton:checked", "background:{}; color:{};".format(_tint(a, 0.18), a)),
-        _rule("QToolButton:focus", "background:{}; outline:0;".format(_tint(a, 0.10))),
+        _rule("QToolButton:pressed", f"background:{_tint(a, 0.22)};"),
+        _rule("QToolButton:checked", f"background:{_tint(a, 0.18)}; color:{a};"),
+        _rule("QToolButton:focus", f"background:{_tint(a, 0.10)}; outline:0;"),
         _rule("QPushButton",
-              "background:{}; color:#FFFFFF; border:0; border-radius:6px; padding:6px 14px;".format(a)),
-        _rule("QPushButton:hover", "background:{}; color:#FFFFFF;".format(ah)),
+              f"background:{a}; color:#FFFFFF; border:0; border-radius:6px; padding:6px 14px;"),
+        _rule("QPushButton:hover", f"background:{ah}; color:#FFFFFF;"),
         _rule("QPushButton:disabled",
               "background:{surface_alt}; color:{text_muted};".format(**c)),
         _rule('QPushButton[flat="true"]',
               "background:transparent; color:{text}; border:1px solid {border};".format(**c)),
-        _rule('QPushButton[flat="true"]:hover', "border-color:{};".format(a)),
+        _rule('QPushButton[flat="true"]:hover', f"border-color:{a};"),
         _rule('QPushButton[danger="true"]',
               "background:transparent; color:{f}; border:1px solid {f};".format(
                   f=status_color("fail", mode))),
@@ -116,14 +116,14 @@ def qss(mode):
         _rule("QLineEdit, QComboBox, QSpinBox",
               "background:{surface}; color:{text}; border:1px solid {border}; "
               "border-radius:6px; padding:4px 8px;".format(**c)),
-        _rule("QLineEdit:focus, QComboBox:focus", "border:1px solid {};".format(a)),
+        _rule("QLineEdit:focus, QComboBox:focus", f"border:1px solid {a};"),
         _rule("QComboBox QAbstractItemView",
               "background:{surface}; color:{text}; border:1px solid {border}; "
               "selection-background-color:{a}; selection-color:#FFFFFF; outline:0;".format(a=a, **c)),
         _rule("QMenu", "background:{surface}; color:{text}; border:1px solid {border}; "
                        "border-radius:8px; padding:4px;".format(**c)),
         _rule("QMenu::item", "padding:5px 22px; border-radius:5px; background:transparent;"),
-        _rule("QMenu::item:selected", "background:{}; color:#FFFFFF;".format(a)),
+        _rule("QMenu::item:selected", f"background:{a}; color:#FFFFFF;"),
         # NO QCheckBox rule on purpose: any QCheckBox stylesheet makes Qt draw the indicator via the
         # CSS box model, where an unchecked box renders invisible and a data-URI check does not paint
         # reliably on Windows. The native Fusion indicator (driven by the palette) shows both a visible
@@ -150,9 +150,8 @@ def qss(mode):
     for sev, col in (("ready", a), ("pass", status_color("pass", mode)),
                      ("warn", status_color("warn", mode)), ("fail", status_color("fail", mode)),
                      ("scanning", c["text_muted"])):
-        parts.append(_rule('QFrame#verdictCard[sev="{}"]'.format(sev),
-                           "border-left:4px solid {c}; background:{t};".format(
-                               c=col, t=_tint(col, 0.10))))
+        parts.append(_rule(f'QFrame#verdictCard[sev="{sev}"]',
+                           f"border-left:4px solid {col}; background:{_tint(col, 0.10)};"))
     # stat tiles: a compact metric card - caption + icon on top, a big semantic count below, and a
     # thin severity bar down the left edge (severity color lives in the bar + count, calm neutral body)
     parts.append(_rule("QFrame#statTile",
@@ -163,17 +162,17 @@ def qss(mode):
     parts.append(_rule("QLabel#statIcon", "background:transparent;"))
     for sev in ("pass", "warn", "fail", "info"):
         col = status_color(sev, mode)
-        parts.append(_rule('QFrame#statTile[chip="{}"]'.format(sev),
+        parts.append(_rule(f'QFrame#statTile[chip="{sev}"]',
                            "border-left:3px solid {c}; background:{surface}; border-top:1px solid "
                            "{border}; border-right:1px solid {border}; border-bottom:1px solid "
                            "{border}; border-radius:10px;".format(c=col, **c)))
-        parts.append(_rule('QFrame#statTile[chip="{}"]:hover'.format(sev),
-                           "background:{};".format(_tint(col, 0.06))))
-        parts.append(_rule('QFrame#statTile[chip="{}"][active="true"]'.format(sev),
-                           "border:1px solid {c}; border-left:3px solid {c}; "
-                           "background:{t};".format(c=col, t=_tint(col, 0.10))))
-        parts.append(_rule('QLabel#statCount[chip="{}"]'.format(sev), "color:{};".format(col)))
-        parts.append(_rule('QLabel[badge="{}"]'.format(sev),
-                           "color:{c}; background:{t}; border-radius:8px; padding:1px 8px; "
-                           "font-weight:600;".format(c=col, t=_tint(col, 0.15))))
+        parts.append(_rule(f'QFrame#statTile[chip="{sev}"]:hover',
+                           f"background:{_tint(col, 0.06)};"))
+        parts.append(_rule(f'QFrame#statTile[chip="{sev}"][active="true"]',
+                           f"border:1px solid {col}; border-left:3px solid {col}; "
+                           f"background:{_tint(col, 0.10)};"))
+        parts.append(_rule(f'QLabel#statCount[chip="{sev}"]', f"color:{col};"))
+        parts.append(_rule(f'QLabel[badge="{sev}"]',
+                           f"color:{col}; background:{_tint(col, 0.15)}; border-radius:8px; padding:1px 8px; "
+                           "font-weight:600;"))
     return "\n".join(parts)

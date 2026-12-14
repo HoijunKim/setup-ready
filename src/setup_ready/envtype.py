@@ -45,10 +45,7 @@ def _norm(p: str) -> str:
 
 def _cfg_has_key(cfg: str, key: str) -> bool:
     """True if an INI-style ``key = value`` line is present (key match, not substring)."""
-    for line in cfg.splitlines():
-        if "=" in line and line.split("=", 1)[0].strip().lower() == key:
-            return True
-    return False
+    return any("=" in line and line.split("=", 1)[0].strip().lower() == key for line in cfg.splitlines())
 
 
 def _conda_root(conda_prefix, environ):
@@ -183,10 +180,10 @@ def list_venvs(environ=None, isfile=None, isdir=None, listdir=None, cwd=None):
         except OSError:                               # existing-but-unreadable root -> skip it
             names = []
         for name in names:
-            _add("venv: {}".format(name), os.path.join(root, name))
+            _add(f"venv: {name}", os.path.join(root, name))
 
     for name in (".venv", "venv", "env"):             # project-local venvs in the current dir
-        _add("venv: ./{}".format(name), os.path.join(cwd, name))
+        _add(f"venv: ./{name}", os.path.join(cwd, name))
     return out
 
 
@@ -296,7 +293,7 @@ def list_registered_conda_envs(conda_exe, *, runner=None):
     outside the fixed roots. runner(argv) -> (rc, stdout); returns [] with no exe or no runner."""
     if not conda_exe or runner is None:
         return []
-    rc, out = runner([conda_exe, "env", "list", "--json"])
+    _rc, out = runner([conda_exe, "env", "list", "--json"])
     return parse_conda_env_list(out)
 
 
@@ -349,7 +346,7 @@ def classify_target(label, python_exe, *, conda_exe=None, environ=None, isfile=N
     isdir = isdir or os.path.isdir
     d1 = os.path.dirname(python_exe)
     d2 = os.path.dirname(d1)
-    prefix = kind = None
+    prefix, kind = None, "system"
     for cand in (d1, d2):
         if isdir(os.path.join(cand, "conda-meta")):
             prefix, kind = cand, "conda"
@@ -439,27 +436,39 @@ def can_delete_venv(target_dir, *, selected_prefix=None, running_prefix=None, ba
     if not target_dir or islink(target_dir):          # never delete THROUGH a symlink
         return (False, "pkg.not_a_venv")
     rp = realpath(target_dir)
-    if not isfile(os.path.join(rp, "pyvenv.cfg")):     # it really is a venv
-        return (False, "pkg.not_a_venv")
-    if isdir(os.path.join(rp, "conda-meta")):          # a conda env - wrong path
-        return (False, "pkg.not_a_venv")
-    n = _norm(rp)
-    if running_prefix and _norm(realpath(running_prefix)) == n:
-        return (False, "pkg.cannot_delete_running")
-    if base_prefix and _norm(realpath(base_prefix)) == n:
-        return (False, "pkg.cannot_delete_base")
-    if selected_prefix and _norm(realpath(selected_prefix)) == n:
-        return (False, "pkg.cannot_delete_active")
-    if n == _norm(realpath(home)) or os.path.dirname(rp) == rp:   # floor: not home, not a root
-        return (False, "pkg.not_a_venv")
-    roots = list(venv_roots or ())
-    if project_dir:
-        roots.append(project_dir)
-    if not roots:                                       # no context to verify containment
-        return (False, "pkg.not_a_venv")                # -> fail closed, do not fall through
+    reason = (_not_a_venv(rp, isfile, isdir)
+              or _protected_prefix(_norm(rp), realpath, running_prefix=running_prefix,
+                                   base_prefix=base_prefix, selected_prefix=selected_prefix)
+              or _outside_venv_roots(rp, realpath(home), venv_roots, project_dir))
+    return (False, reason) if reason else (True, "")
+
+
+def _not_a_venv(rp, isfile, isdir):
+    """Reason key unless ``rp`` really is a venv (pyvenv.cfg) and not a conda env."""
+    if not isfile(os.path.join(rp, "pyvenv.cfg")) or isdir(os.path.join(rp, "conda-meta")):
+        return "pkg.not_a_venv"
+    return None
+
+
+def _protected_prefix(n, realpath, *, running_prefix, base_prefix, selected_prefix):
+    """Reason key when normalized prefix ``n`` is the running, base or selected interpreter."""
+    for prefix, reason in ((running_prefix, "pkg.cannot_delete_running"),
+                           (base_prefix, "pkg.cannot_delete_base"),
+                           (selected_prefix, "pkg.cannot_delete_active")):
+        if prefix and _norm(realpath(prefix)) == n:
+            return reason
+    return None
+
+
+def _outside_venv_roots(rp, home_real, venv_roots, project_dir):
+    """Reason key unless ``rp`` sits strictly inside a known venv root or the project folder.
+    Never home or a filesystem root; with no root to check against it fails closed."""
+    if _norm(rp) == _norm(home_real) or os.path.dirname(rp) == rp:
+        return "pkg.not_a_venv"
+    roots = [*(venv_roots or ()), *([project_dir] if project_dir else [])]
     if not any(_is_strict_subpath(rp, r) for r in roots):
-        return (False, "pkg.not_a_venv")               # containment: under a known root only
-    return (True, "")
+        return "pkg.not_a_venv"
+    return None
 
 
 def can_delete_conda(prefix, name, *, conda_root=None, selected_prefix=None, running_prefix=None,

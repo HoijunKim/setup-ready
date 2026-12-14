@@ -11,7 +11,8 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 
-from .health import Status
+from . import project
+from .health import Check, Status
 
 OK_MARKER = "KLTEST:OK|"
 FAIL_MARKER = "KLTEST:FAIL|"
@@ -99,7 +100,7 @@ except Exception as e:
 
 # Mirrors the project's ACTUAL autolabel pipeline (video.extract_pose_mediapipe uses the MediaPipe
 # Tasks PoseLandmarker), so a PASS means the pose front-end this project runs actually works in
-# that env. The .task model is fetched to ~/.cache/kinelabel once (same as video.pose_model_path).
+# that env. The .task model is fetched to project.MODEL_CACHE_DIR once (same as the pipeline).
 AUTOLABEL_SCRIPT = r'''
 import sys, os, time
 try:
@@ -110,7 +111,7 @@ except Exception as e:
     print("KLTEST:FAIL|mediapipe Tasks API not available: %s" % e); sys.exit(0)
 URL = ("https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/"
        "float16/latest/pose_landmarker_lite.task")
-cache = os.path.join(os.path.expanduser("~"), ".cache", "kinelabel")
+cache = os.path.expanduser(__MODEL_CACHE_DIR__)
 model = os.path.join(cache, "pose_landmarker_lite.task")
 if not (os.path.isfile(model) and os.path.getsize(model) > 0):
     try:
@@ -134,7 +135,7 @@ try:
           "(poses in random noise: %d)" % (ver, dt * 1e3, n))
 except Exception as e:
     print("KLTEST:FAIL|%s: %s" % (type(e).__name__, e))
-'''
+'''.replace("__MODEL_CACHE_DIR__", repr(project.MODEL_CACHE_DIR))
 
 
 # Enumerate ONNX Runtime execution providers and actually RUN a matmul on each GPU/NPU one, so
@@ -218,7 +219,7 @@ def available_tests(report, python_exe=None):
     py = python_exe or sys.executable
     if getattr(sys, "frozen", False) and py == sys.executable:
         py = None            # the frozen app is not a Python: never run a self-test against it
-    by_name = {}
+    by_name: dict[str, Check] = {}
     for c in report.checks:
         by_name.setdefault(c.name, c)
     out = []

@@ -39,8 +39,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import winproc
-
+from . import project, winproc
 
 # --------------------------------------------------------------------------- #
 # Result model.                                                               #
@@ -93,7 +92,7 @@ class HealthReport:
         self.checks.extend(checks)
 
     def counts(self) -> dict[Status, int]:
-        out = {s: 0 for s in Status}
+        out = dict.fromkeys(Status, 0)
         for c in self.checks:
             out[c.status] += 1
         return out
@@ -186,6 +185,7 @@ FEATURES: tuple[Feature, ...] = (
 
 MIN_PYTHON = (3, 10)
 
+
 # Highest CPython (major, minor) each heavy dep publishes a wheel for. Heuristic, kept
 # conservative; used to avoid handing the user a pip command that cannot resolve.
 WHEEL_PY_CEILING = {"mediapipe": (3, 12), "torch": (3, 13)}
@@ -237,9 +237,8 @@ def probe_dep(dist: str, import_name: str) -> DepInfo:
             feature_ok = bool(has_serial and has_ports)
             if not feature_ok:
                 note = "module 'serial' is not pyserial (no Serial/list_ports)"
-        elif import_name == "cv2":
-            if "imshow" not in dir(mod):
-                note = "headless build - no cv2.imshow (live view will fail)"
+        elif import_name == "cv2" and "imshow" not in dir(mod):
+            note = "headless build - no cv2.imshow (live view will fail)"
     return DepInfo(dist, import_name, present, version, feature_ok, note)
 
 
@@ -274,7 +273,7 @@ def check_dependencies(prober=probe_dep) -> list[Check]:
                 # fix_dists is independent of whether an extra exists: a missing required
                 # core dep (numpy/scipy, extra=None) must still be installable by --fix.
                 fix_dists = (dist,)
-                hint = (f"pip install 'kinelabel[{feat.extra}]'" if feat.extra
+                hint = (project.extra_install_hint(feat.extra) if feat.extra
                         else f"pip install {dist}")
             checks.append(Check(
                 name=f"dep:{feat.name}:{dist}", category="dependencies", status=status,
@@ -303,11 +302,11 @@ def check_python_version(version_info=None) -> Check:
         name="python_version", category="system",
         status=Status.OK if ok else Status.FAIL,
         detail=f"Python {v[0]}.{v[1]}.{v[2]}",
-        hint=None if ok else f"kinelabel needs Python >= {MIN_PYTHON[0]}.{MIN_PYTHON[1]}",
+        hint=None if ok else f"{project.NAME} needs Python >= {MIN_PYTHON[0]}.{MIN_PYTHON[1]}",
         detail_key="detail.python_version",
         detail_args={"ver": f"{v[0]}.{v[1]}.{v[2]}"},
         hint_key=None if ok else "hint.need_python",
-        hint_args={"ver": f"{MIN_PYTHON[0]}.{MIN_PYTHON[1]}"})
+        hint_args={"ver": f"{MIN_PYTHON[0]}.{MIN_PYTHON[1]}", "project": project.NAME})
 
 
 def check_interpreter_wheels(py=None, prober=probe_dep, ceilings=WHEEL_PY_CEILING) -> list[Check]:
@@ -410,8 +409,8 @@ def _autolabel_candidates(root, conda_exe, env_name, venv_dir, environ):
     return uniq
 
 
-def check_autolabel_env(root=None, conda_exe=None, env_name="kinelabel-label",
-                        venv_dir=".venv-label", prober=None, isfile=None,
+def check_autolabel_env(root=None, conda_exe=None, env_name=project.AUTOLABEL_CONDA_ENV,
+                        venv_dir=project.AUTOLABEL_VENV_DIR, prober=None, isfile=None,
                         environ=None) -> Check | None:
     """Detect a dedicated 3.12 autolabel environment (created by the doctor's conda/venv remedy)
     and report whether it is ready. This is what makes a successful 'create env' visible: the
@@ -574,7 +573,9 @@ def check_numpy_abi(numpy_major=None, present=None, importer=_try_import) -> Che
         return Check("numpy_abi", "dependencies", Status.OK,
                      f"numpy {numpy_major}.x - no cross-package ABI risk",
                      detail_key="detail.abi_numpy1", detail_args={"major": numpy_major})
-    abi_broken, other_broken, tested = [], [], []
+    abi_broken: list[str] = []
+    other_broken: list[str] = []
+    tested: list[str] = []
     for dep in deps:
         if present.get(dep):
             tested.append(dep)
@@ -649,7 +650,7 @@ def check_webcam(active=False, camera=0, prober=probe_dep, opener=None) -> Check
     info = prober("opencv-python", "cv2")
     if not info.present:
         return Check("webcam", "devices", Status.WARN, "opencv not installed",
-                     hint="pip install 'kinelabel[acq]'", extra="acq",
+                     hint=project.extra_install_hint("acq"), extra="acq",
                      fix_dists=("opencv-python",), detail_key="detail.opencv_absent")
     if not active:
         return Check("webcam", "devices", Status.INFO,
@@ -688,7 +689,7 @@ def _open_webcam(index):  # pragma: no cover - real hardware path
             return ("absent", "could not open")
         frame = None
         for _ in range(5):  # warm up; first MSMF frame is often garbage
-            ok, frame = cap.read()
+            _ok, frame = cap.read()
         if frame is None:
             return ("absent", "opened but no frame")
         if not np.asarray(frame).any():
@@ -709,7 +710,7 @@ def check_serial(active=False, port=None, baud=115200, channels=8,
     if not (info.present and info.feature_ok):
         return [Check("serial", "devices", Status.WARN,
                       "pyserial not installed - cannot enumerate ports",
-                      hint="pip install 'kinelabel[acq]'", extra="acq",
+                      hint=project.extra_install_hint("acq"), extra="acq",
                       fix_dists=("pyserial",), detail_key="detail.serial_absent")]
     checks: list[Check] = []
     list_ports = lister or _list_serial_ports
@@ -777,6 +778,7 @@ def _list_serial_ports():  # pragma: no cover - depends on host
 
 def _open_serial(port, baud, channels):  # pragma: no cover - real hardware path
     import time
+
     import serial
     try:
         ser = serial.Serial(port, baud, timeout=0)
@@ -886,7 +888,7 @@ def _read_camera_consent():  # pragma: no cover - Windows registry
 # --------------------------------------------------------------------------- #
 
 def check_config_file(root=".") -> Check:
-    p = Path(root) / "configs" / "default.yaml"
+    p = Path(root) / project.CONFIG_FILE
     if p.exists():
         return Check("config_file", "workspace", Status.OK, f"found {p}",
                      detail_key="detail.config_found", detail_args={"path": str(p)})
@@ -895,16 +897,20 @@ def check_config_file(root=".") -> Check:
                  detail_key="detail.config_none", detail_args={"path": str(p)})
 
 
-def check_out_writable(root=".", out_root="outputs") -> Check:
+def check_out_writable(root=".", out_root=project.OUTPUT_DIR) -> Check:
+    """Can the output folder be written? A folder that does not exist yet is judged by its nearest
+    existing ancestor, so the scan itself never creates it (a health check makes no changes)."""
     path = Path(out_root)
     if not path.is_absolute():
         path = (Path(root) / out_root).resolve()
+    probe_dir = next((p for p in (path, *path.parents) if p.is_dir()), None)
     try:
-        path.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=path, delete=True):
+        if path.exists() and not path.is_dir():
+            raise NotADirectoryError(f"{path} is a file, not a folder")
+        if probe_dir is None:
+            raise FileNotFoundError(f"no existing parent folder for {path}")
+        with tempfile.NamedTemporaryFile(dir=probe_dir, delete=True):
             pass
-        return Check("out_writable", "workspace", Status.OK, f"writable: {path}",
-                     detail_key="detail.out_writable", detail_args={"path": str(path)})
     except Exception as e:
         return Check("out_writable", "workspace", Status.WARN,
                      f"cannot write to {path}: {e}",
@@ -912,15 +918,21 @@ def check_out_writable(root=".", out_root="outputs") -> Check:
                      detail_key="detail.out_not_writable",
                      detail_args={"path": str(path), "err": str(e)},
                      hint_key="hint.choose_writable")
+    if probe_dir == path:
+        return Check("out_writable", "workspace", Status.OK, f"writable: {path}",
+                     detail_key="detail.out_writable", detail_args={"path": str(path)})
+    return Check("out_writable", "workspace", Status.OK,
+                 f"writable (created on first run): {path}",
+                 detail_key="detail.out_creatable", detail_args={"path": str(path)})
 
 
-def check_disk_headroom(root=".", out_root="outputs", min_gb=LOW_DISK_GB, usage=None) -> Check:
+def check_disk_headroom(root=".", out_root=project.OUTPUT_DIR, min_gb=LOW_DISK_GB, usage=None) -> Check:
     path = Path(out_root)
     if not path.is_absolute():
         path = (Path(root) / out_root).resolve()
     probe = path if path.exists() else path.parent
     try:
-        total, used, free = usage or shutil.disk_usage(probe)
+        _total, _used, free = usage or shutil.disk_usage(probe)
     except Exception as e:
         return Check("disk_headroom", "workspace", Status.INFO,
                      f"could not read free disk: {e}",
@@ -997,7 +1009,7 @@ def find_project_root(start=".") -> str:
     checks resolve to the project - not wherever the console script was invoked."""
     p = Path(start).resolve()
     for cand in (p, *p.parents):
-        if (cand / "pyproject.toml").exists() or (cand / "configs" / "default.yaml").exists():
+        if (cand / "pyproject.toml").exists() or (cand / project.CONFIG_FILE).exists():
             return str(cand)
     return str(p)
 
@@ -1117,6 +1129,14 @@ def missing_fix_dists(report: HealthReport, py=None,
     return installable, blocked
 
 
+def pip_fix_plan(report: HealthReport, py=None) -> tuple[list[str], list[str], bool]:
+    """(pip_installable, blocked_notes, torch_wanted) for a generic "install what is missing"
+    fix. torch is never part of it: the right wheel depends on the GPU, so it is routed to the
+    torch provisioner (``--install`` / the torch remedy). Shared by the CLI --fix and the GUI."""
+    installable, blocked = missing_fix_dists(report, py=py)
+    return [d for d in installable if d != "torch"], blocked, "torch" in installable
+
+
 # --------------------------------------------------------------------------- #
 # Rendering (strictly ASCII).                                                 #
 # --------------------------------------------------------------------------- #
@@ -1149,9 +1169,9 @@ def render_report(report: HealthReport) -> str:
             L.append(f"  {feat:<10} {word}")
         L.append("-" * 68)
 
-    c = report.counts()
-    L.append(f"summary: {c[Status.OK]} pass, {c[Status.WARN]} warn, "
-             f"{c[Status.FAIL]} fail, {c[Status.INFO]} info")
+    counts = report.counts()
+    L.append(f"summary: {counts[Status.OK]} pass, {counts[Status.WARN]} warn, "
+             f"{counts[Status.FAIL]} fail, {counts[Status.INFO]} info")
     verdict = report.worst()
     L.append("verdict: " + {
         Status.OK: "all good", Status.INFO: "all good (informational notes above)",
@@ -1161,13 +1181,36 @@ def render_report(report: HealthReport) -> str:
     return "\n".join(L)
 
 
+def _json_args(args: dict) -> dict:
+    """i18n format args as JSON-safe scalars (a Path or other object becomes its str)."""
+    return {k: v if isinstance(v, (str, int, float, bool, type(None))) else str(v)
+            for k, v in args.items()}
+
+
 def to_dict(report: HealthReport) -> dict:
     def one(c: Check):
         return {"name": c.name, "category": c.category, "status": c.status.value,
-                "detail": c.detail, "hint": c.hint, "feature": c.feature, "extra": c.extra}
+                "detail": c.detail, "hint": c.hint, "feature": c.feature, "extra": c.extra,
+                "fix_dists": list(c.fix_dists),
+                "detail_key": c.detail_key, "detail_args": _json_args(c.detail_args),
+                "hint_key": c.hint_key, "hint_args": _json_args(c.hint_args)}
     return {
         "checks": [one(c) for c in report.checks],
         "features": {f: s.value for f, s, _ in report.feature_rollup()},
         "counts": {s.value: n for s, n in report.counts().items()},
         "verdict": report.worst().value,
     }
+
+
+def report_from_dict(d: dict) -> HealthReport:
+    """Inverse of :func:`to_dict` for the checks (features/counts/verdict are derived). Lets a
+    caller run the scan in a child process and rebuild the same report from its --json output."""
+    report = HealthReport()
+    for c in d.get("checks", []):
+        report.add(Check(
+            name=c["name"], category=c["category"], status=Status(c["status"]),
+            detail=c.get("detail") or "", hint=c.get("hint"), feature=c.get("feature"),
+            extra=c.get("extra"), fix_dists=tuple(c.get("fix_dists") or ()),
+            detail_key=c.get("detail_key"), detail_args=dict(c.get("detail_args") or {}),
+            hint_key=c.get("hint_key"), hint_args=dict(c.get("hint_args") or {})))
+    return report

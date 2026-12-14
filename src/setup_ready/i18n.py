@@ -248,7 +248,7 @@ STRINGS = {
                                  "ko": "autolabel용 3.12 venv 만들기"},
     "remedy.create_conda_label": {"en": "Create a conda env for autolabel",
                                   "ko": "autolabel용 conda 환경 만들기"},
-    "remedy.note_conda_env": {"en": "conda create -n kinelabel-label python=3.12, then the "
+    "remedy.note_conda_env": {"en": "conda create -n {env} python=3.12, then the "
                                     "autolabel stack",
                               "ko": "conda로 python 3.12 환경 생성 후 autolabel 스택 설치"},
     "remedy.note_shared_env": {"en": "installs into a shared environment - a dedicated env "
@@ -385,7 +385,11 @@ STRINGS = {
     "detail.config_found": {"en": "found {path}", "ko": "찾음: {path}"},
     "detail.config_none": {"en": "no {path} (defaults are used; config is optional)",
                            "ko": "{path} 없음 (기본값 사용; 설정은 선택 사항)"},
+    "detail.no_python_found": {"en": "no Python 3.10+ found on this machine",
+                               "ko": "이 컴퓨터에서 Python 3.10 이상을 찾지 못함"},
     "detail.out_writable": {"en": "writable: {path}", "ko": "쓰기 가능: {path}"},
+    "detail.out_creatable": {"en": "writable (created on first run): {path}",
+                             "ko": "쓰기 가능 (첫 실행 때 생성): {path}"},
     "detail.out_not_writable": {"en": "cannot write to {path}: {err}",
                                 "ko": "{path}에 쓸 수 없음: {err}"},
     "detail.disk_error": {"en": "could not read free disk: {err}",
@@ -402,13 +406,15 @@ STRINGS = {
         "en": "no loadable Ninapro .mat under data_root - real-data experiments unavailable, synthetic only",
         "ko": "data_root에 로드 가능한 Ninapro .mat 없음 - 실데이터 실험 불가, 합성만"},
     "detail.dataset_none_unreadable": {
-        "en": "{u} .mat present but unreadable (v7.3/HDF5 needs h5py); no loadable Ninapro .mat under data_root - real-data experiments unavailable, synthetic only",
-        "ko": "{u}개 .mat 있으나 읽기 불가 (v7.3/HDF5은 h5py 필요); data_root에 로드 가능한 Ninapro .mat 없음 - 실데이터 실험 불가, 합성만"},
+        "en": ("{u} .mat present but unreadable (v7.3/HDF5 needs h5py); no loadable Ninapro .mat under "
+               "data_root - real-data experiments unavailable, synthetic only"),
+        "ko": ("{u}개 .mat 있으나 읽기 불가 (v7.3/HDF5은 h5py 필요); data_root에 로드 가능한 Ninapro .mat "
+               "없음 - 실데이터 실험 불가, 합성만")},
 
     # Health-check hint strings (the muted guidance under each row). Same additive i18n contract as
     # detail.*: the English hint stays authoritative for the CLI; the GUI renders these by hint_key.
-    "hint.need_python": {"en": "kinelabel needs Python >= {ver}",
-                         "ko": "kinelabel은 Python {ver} 이상이 필요합니다"},
+    "hint.need_python": {"en": "{project} needs Python >= {ver}",
+                         "ko": "{project}은(는) Python {ver} 이상이 필요합니다"},
     "hint.wheels": {
         "en": "use Python {ceiling} for the {stack} stack (pip cannot resolve {dist} on {py})",
         "ko": "{stack} 스택은 Python {ceiling}을(를) 쓰세요 (pip이 {py}에서 {dist}을(를) 해결할 수 없음)"},
@@ -425,8 +431,10 @@ STRINGS = {
         "en": "pip install onnxruntime-directml (Windows) enables DirectML GPU/NPU",
         "ko": "pip install onnxruntime-directml (Windows) 로 DirectML GPU/NPU 활성화"},
     "hint.onnx_reinstall": {
-        "en": "reinstall onnxruntime (its native runtime may be missing), e.g. pip install --force-reinstall onnxruntime-directml",
-        "ko": "onnxruntime을 재설치하세요 (네이티브 런타임이 없을 수 있음), 예: pip install --force-reinstall onnxruntime-directml"},
+        "en": ("reinstall onnxruntime (its native runtime may be missing), e.g. pip install "
+               "--force-reinstall onnxruntime-directml"),
+        "ko": ("onnxruntime을 재설치하세요 (네이티브 런타임이 없을 수 있음), 예: pip install "
+               "--force-reinstall onnxruntime-directml")},
     "hint.onnx_accel": {
         "en": "install onnxruntime-directml / -openvino / -qnn for your accelerator",
         "ko": "가속기에 맞는 onnxruntime-directml / -openvino / -qnn 을 설치하세요"},
@@ -443,18 +451,22 @@ STRINGS = {
                                 "ko": "pip install opencv-python (라이브 뷰는 GUI 빌드 필요)"},
     "hint.cam_black": {
         "en": "camera opened but frames are black - check Windows camera privacy or close the app using it",
-        "ko": "카메라는 열렸지만 프레임이 검음 - Windows 카메라 개인정보를 확인하거나 사용 중인 앱을 닫으세요"},
+        "ko": ("카메라는 열렸지만 프레임이 검음 - Windows 카메라 개인정보를 확인하거나 사용 중인 앱을 "
+               "닫으세요")},
     "hint.cam_absent": {"en": "no camera at that index - try a different --camera N",
                         "ko": "해당 인덱스에 카메라 없음 - 다른 --camera N 을 시도하세요"},
     "hint.serial_busy": {"en": "{port} is held by another program - close it and retry",
                          "ko": "{port} 이(가) 다른 프로그램에 점유됨 - 닫고 다시 시도하세요"},
     "hint.serial_absent": {"en": "no such port {port}", "ko": "그런 포트 없음: {port}"},
     "hint.serial_silent": {
-        "en": "{port} opens but no valid samples - check --baud/--channels/--sep and that the sensor is powered",
+        "en": ("{port} opens but no valid samples - check --baud/--channels/--sep and that the sensor is "
+               "powered"),
         "ko": "{port} 은(는) 열리지만 유효 샘플 없음 - --baud/--channels/--sep 와 센서 전원을 확인하세요"},
     "hint.vw_cannot_encode": {
-        "en": "this opencv build cannot encode mp4v - a recorded video.mp4 would be empty; reinstall opencv-python (not headless)",
-        "ko": "이 opencv 빌드는 mp4v 인코딩 불가 - 녹화된 video.mp4 가 비게 됩니다; opencv-python 재설치 (headless 아님)"},
+        "en": ("this opencv build cannot encode mp4v - a recorded video.mp4 would be empty; reinstall "
+               "opencv-python (not headless)"),
+        "ko": ("이 opencv 빌드는 mp4v 인코딩 불가 - 녹화된 video.mp4 가 비게 됩니다; opencv-python 재설치 "
+               "(headless 아님)")},
     "hint.cam_settings": {
         "en": "Settings > Privacy & security > Camera > 'Let desktop apps access your camera' -> On",
         "ko": "설정 > 개인정보 및 보안 > 카메라 > '데스크톱 앱이 카메라에 접근하도록 허용' -> 켬"},
@@ -468,13 +480,17 @@ STRINGS = {
     "hint.torch_reinstall": {"en": "reinstall torch: {cmd}  (or --install)",
                              "ko": "torch 재설치: {cmd}  (또는 --install)"},
     "hint.driver_update_runtime": {
-        "en": "update the GPU driver to match the wheel's CUDA runtime, check CUDA_VISIBLE_DEVICES, and run --verify (a reinstall will not fix a driver/runtime mismatch)",
-        "ko": "wheel의 CUDA 런타임에 맞게 GPU 드라이버를 업데이트하고, CUDA_VISIBLE_DEVICES 를 확인한 뒤 --verify 를 실행하세요 (재설치로는 드라이버/런타임 불일치가 해결되지 않음)"},
+        "en": ("update the GPU driver to match the wheel's CUDA runtime, check CUDA_VISIBLE_DEVICES, and "
+               "run --verify (a reinstall will not fix a driver/runtime mismatch)"),
+        "ko": ("wheel의 CUDA 런타임에 맞게 GPU 드라이버를 업데이트하고, CUDA_VISIBLE_DEVICES 를 확인한 뒤 "
+               "--verify 를 실행하세요 (재설치로는 드라이버/런타임 불일치가 해결되지 않음)")},
     "hint.driver_update_cuda": {"en": "update the NVIDIA driver to a newer CUDA, then --install",
                                 "ko": "NVIDIA 드라이버를 더 새로운 CUDA 로 업데이트한 뒤 --install"},
     "hint.driver_update_none": {
-        "en": "update the NVIDIA driver (nvidia-smi reports no CUDA version), then re-run --install for a CUDA wheel",
-        "ko": "NVIDIA 드라이버를 업데이트하고 (nvidia-smi 가 CUDA 버전 없음 보고), CUDA wheel 을 위해 --install 을 다시 실행하세요"},
+        "en": ("update the NVIDIA driver (nvidia-smi reports no CUDA version), then re-run --install for a "
+               "CUDA wheel"),
+        "ko": ("NVIDIA 드라이버를 업데이트하고 (nvidia-smi 가 CUDA 버전 없음 보고), CUDA wheel 을 위해 "
+               "--install 을 다시 실행하세요")},
     "hint.torch_reinstall_cuda": {"en": "reinstall a CUDA wheel: {cmd}  (or --install)",
                                   "ko": "CUDA wheel 재설치: {cmd}  (또는 --install)"},
     "hint.torch_install_reco": {"en": "install the recommended build: {cmd}  (or --install)",

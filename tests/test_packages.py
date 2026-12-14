@@ -1,5 +1,4 @@
 """Tests for the package-manager pure helpers + target-env discovery."""
-import json
 import os
 
 import pytest
@@ -51,7 +50,7 @@ def test_curated_categories_shape_and_flat_alias():
     assert all(len(it) == 2 and it[0] and it[1] for _k, items in cats for it in items)
     # the flat CURATED alias is exactly every category's items in order
     flat = [it for _k, items in cats for it in items]
-    assert packages.CURATED == flat
+    assert flat == packages.CURATED
     names = [n for n, _d in packages.CURATED]
     assert len(names) == len(set(names))                 # no duplicate package across categories
 
@@ -412,6 +411,14 @@ def test_extract_freeze_body_keeps_only_requirements():
     assert "requests @ https://example.com/req.whl" in lines
     assert "-e git+https://example.com/x#egg=x" in lines
     assert "localpkg @ file:///tmp/localpkg" in lines
-    assert not any(ln.startswith("$ ") or ln.startswith("[notice]")
-                   or ln.startswith("WARNING") for ln in lines)
+    assert not any(ln.startswith(("$ ", "[notice]", "WARNING")) for ln in lines)
     assert packages.extract_freeze_body("$ cmd\n[notice] x\n") == ""
+
+
+def test_freeze_unportable_lines_and_micromamba_detection():
+    assert packages.freeze_has_unportable_lines("numpy==2.0\n-e git+https://x/y#egg=y\n")
+    assert packages.freeze_has_unportable_lines("pkg @ file:///tmp/pkg\n")
+    assert packages.freeze_has_unportable_lines("./dist/thing-1.0-py3-none-any.whl\n")
+    assert not packages.freeze_has_unportable_lines("numpy==2.0\nscipy>=1.11\n")
+    assert packages.is_micromamba(r"C:\tools\micromamba.exe")
+    assert not packages.is_micromamba("/opt/conda/bin/mamba") and not packages.is_micromamba(None)

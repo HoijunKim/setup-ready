@@ -4,15 +4,19 @@ Pure and display-free: the GUI turns each :class:`Remedy` into a button and runs
 kinds off the UI thread, instant kinds inline). Kept honest - only actions that actually help the
 reported problem are offered (e.g. no "install driver" for a machine with no NVIDIA GPU, no
 "reinstall torch" when the engine says a reinstall will not fix a driver/runtime mismatch).
+
+Checks are matched on their stable i18n handles (``detail_key`` / ``hint_key``), never on the
+English ``detail`` text, so rewording a message cannot silently remove its fix button.
 """
 from __future__ import annotations
 
+import os
 import platform
 import sys
 from dataclasses import dataclass, field
 
-from . import health
-from .envtype import detect_environment, find_conda
+from . import health, packages, project
+from .envtype import EnvInfo, detect_environment, find_conda
 from .health import Status
 
 # Remedy kinds.
@@ -31,6 +35,23 @@ INSTANT_KINDS = frozenset({OPEN_URL, OPEN_SETTINGS, COPY})
 
 PYTHON_VERSIONS = ("3.13", "3.12", "3.11", "3.10")   # user-choosable base-Python install versions
 
+# The autolabel stack a fresh 3.12 env should carry (acquire + mediapipe autolabel).
+LABEL_STACK = ("mediapipe", "opencv-python", "numpy")
+LABEL_VENV_DIR = project.AUTOLABEL_VENV_DIR
+LABEL_CONDA_ENV = project.AUTOLABEL_CONDA_ENV
+LABEL_PYTHON = "3.12"
+
+_UNSET = object()   # distinguishes "auto-detect conda" from an explicit "no conda" (None)
+
+# torch_build hints where a reinstall via the provisioner genuinely fixes the problem. The
+# driver/runtime-mismatch WARNs (whose hint says a reinstall will not help) are deliberately
+# excluded so the button never promises a fix it cannot deliver.
+_TORCH_REINSTALL_HINTS = frozenset({
+    "hint.torch_install_reco",      # torch not installed
+    "hint.torch_reinstall",         # installed but fails to import
+    "hint.torch_reinstall_cuda",    # CPU-only build while an NVIDIA GPU is present
+})
+
 
 def python_install_command(system: str, minor: int):
     """(kind, argv, copy_text) to install CPython 3.<minor> via the OS package manager. winget on
@@ -44,21 +65,33 @@ def python_install_command(system: str, minor: int):
         return (PYTHON312, ["brew", "install", f"python@{ver}"], None)
     return (COPY, None, f"sudo apt-get install -y python{ver} python{ver}-venv")
 
-# The autolabel stack a fresh 3.12 env should carry (acquire + mediapipe autolabel).
-LABEL_STACK = ("mediapipe", "opencv-python", "numpy")
-LABEL_VENV_DIR = ".venv-label"
-LABEL_CONDA_ENV = "kinelabel-label"
 
-_UNSET = object()   # distinguishes "auto-detect conda" from an explicit "no conda" (None)
+def label_venv_dir() -> str:
+    """Absolute folder of the autolabel venv: ``.venv-label`` in the current working directory
+    (one of the places :func:`health.check_autolabel_env` looks)."""
+    return os.path.abspath(LABEL_VENV_DIR)
 
-# torch_build WARN details where a reinstall via the provisioner genuinely fixes the problem.
-# The driver/runtime-mismatch WARNs (where the engine itself says a reinstall will not help) are
-# deliberately excluded so the button never promises a fix it cannot deliver.
-_TORCH_REINSTALL_HELPS = (
-    "torch not installed",
-    "fails to import",
-    "CPU-only build but an NVIDIA GPU is present",
-)
+
+def venv_label_steps(py312: list[str], venv_dir: str | None = None) -> list[list[str]]:
+    """The exact commands the VENV_LABEL remedy runs: create the venv with the 3.12 interpreter
+    (an argv PREFIX such as ``['py', '-3.12']``), then pip-install the stack with the venv's own
+    interpreter. The confirm dialog renders these same lists, so what it shows is what runs."""
+    venv_dir = venv_dir or label_venv_dir()
+    vpy = os.path.join(venv_dir, "Scripts" if os.name == "nt" else "bin",
+                       "python.exe" if os.name == "nt" else "python")
+    return [[*py312, "-m", "venv", venv_dir],
+            [vpy, "-m", "pip", "install", "--upgrade", *LABEL_STACK]]
+
+
+def conda_label_steps(conda: str, env_name: str = LABEL_CONDA_ENV) -> list[list[str]]:
+    """The exact commands the CONDA_ENV remedy runs. ``pip`` is listed explicitly because on
+    conda-forge/Miniforge the python package has no pip dependency. conda/mamba ``run`` captures
+    output unless given --no-capture-output; micromamba streams natively and REJECTS that flag."""
+    run = [conda, "run"]
+    if not packages.is_micromamba(conda):
+        run.append("--no-capture-output")
+    return [[conda, "create", "-y", "-n", env_name, f"python={LABEL_PYTHON}", "pip"],
+            [*run, "-n", env_name, "python", "-m", "pip", "install", "--upgrade", *LABEL_STACK]]
 
 
 @dataclass
@@ -78,6 +111,17 @@ class Remedy:
     fmt: dict = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class _Context:
+    """Everything a remedy rule needs besides the check itself."""
+    report: health.HealthReport
+    system: str
+    py: str | None            # the interpreter to install INTO (None: frozen app, no target)
+    pyver: tuple
+    env: EnvInfo
+    conda_exe: str | None
+
+
 def _python312_remedy(system: str) -> Remedy:
     """CPython 3.12 for the autolabel stack (mediapipe has no wheel above 3.12, so this one is
     version-locked - not user-choosable). apt (sudo/interactive) is a copyable command."""
@@ -88,6 +132,91 @@ def _python312_remedy(system: str) -> Remedy:
     return Remedy("py312", kind, "remedy.install_python312", danger=True, argv=argv)
 
 
+def _pip_dep_remedies(check, ctx: _Context) -> list[Remedy]:
+    """Missing pip dependency with an available wheel -> install it into the target. torch is
+    excluded (its wheel is GPU-dependent; the torch rule below offers it)."""
+    if not (check.category == "dependencies" and check.fix_dists
+            and check.status in (Status.WARN, Status.FAIL) and ctx.py is not None):
+        return []
+    installable, _, _ = health.pip_fix_plan(ctx.report)
+    shared_note = "remedy.note_shared_env" if ctx.env.is_shared else None
+    return [Remedy(f"pip:{check.name}:{dist}", PIP, "remedy.install_dist",
+                   fmt={"dist": dist}, note_key=shared_note,
+                   argv=[ctx.py, "-m", "pip", "install", "--upgrade", dist])
+            for dist in check.fix_dists if dist in installable]
+
+
+def _label_env_remedies(check, ctx: _Context) -> list[Remedy]:
+    """mediapipe has no wheel for this interpreter -> stand up a 3.12 environment. Prefer a conda
+    env whenever conda is available (even from a plain venv on a machine with Anaconda installed
+    but not on PATH); only fall back to a system Python 3.12 + venv when there is no conda at all.
+    Once a dedicated autolabel env is ready, offer nothing - the job is done."""
+    if not (check.name == "wheels:mediapipe" and check.status is Status.WARN
+            and not autolabel_env_ready(ctx.report)):
+        return []
+    if ctx.env.is_conda() or ctx.conda_exe:
+        return [Remedy("conda:label", CONDA_ENV, "remedy.create_conda_label", danger=True,
+                       note_key="remedy.note_conda_env", conda_exe=ctx.conda_exe,
+                       fmt={"env": LABEL_CONDA_ENV})]
+    return [_python312_remedy(ctx.system),
+            Remedy("venv:label", VENV_LABEL, "remedy.create_venv_label", danger=True,
+                   note_key="remedy.no_py312")]
+
+
+def _torch_remedies(check, ctx: _Context) -> list[Remedy]:
+    """A torch build problem a reinstall fixes -> pip-install torch straight INTO the target (the
+    runner appends the GPU-appropriate --index-url from the provisioner's detect(), which runs where
+    setup-ready IS). Never `-m setup_ready.doctor` in the target: an arbitrary picked env generally
+    does not have setup-ready. Suppressed above the torch wheel ceiling, where no wheel resolves."""
+    ceiling = health.WHEEL_PY_CEILING.get("torch")
+    if not (check.name == "torch_build" and check.status is Status.WARN and ctx.py is not None
+            and check.hint_key in _TORCH_REINSTALL_HINTS
+            and not (ceiling and ctx.pyver > ceiling)):
+        return []
+    return [Remedy("torch", TORCH, "remedy.install_torch",
+                   argv=[ctx.py, "-m", "pip", "install", "--upgrade", "torch"])]
+
+
+def _onnxruntime_remedies(check, ctx: _Context) -> list[Remedy]:
+    """onnxruntime absent -> install the OS-appropriate build so GPU/NPU accelerators can be
+    detected and tested. DirectML is the universal Windows runtime (any DX12 GPU/NPU)."""
+    if not (check.name == "accelerators" and check.detail_key == "detail.accel_missing"
+            and ctx.py is not None):
+        return []
+    dist = "onnxruntime-directml" if ctx.system == "Windows" else "onnxruntime"
+    return [Remedy("pip:onnxruntime", PIP, "remedy.install_onnxruntime",
+                   argv=[ctx.py, "-m", "pip", "install", "--upgrade", dist])]
+
+
+def _camera_privacy_remedies(check, ctx: _Context) -> list[Remedy]:
+    """Windows desktop-app camera consent is off -> open the exact settings page."""
+    if not (check.name == "camera_privacy" and check.status is Status.WARN
+            and ctx.system == "Windows"):
+        return []
+    return [Remedy("camset", OPEN_SETTINGS, "remedy.open_camera_settings",
+                   settings_uri="ms-settings:privacy-webcam")]
+
+
+def _python_pick_remedies(check, ctx: _Context) -> list[Remedy]:
+    """No Python on the machine (a frozen binary with nothing to delegate to) -> offer to install
+    one, letting the user pick the version (the GUI resolves it to a winget/brew/apt command)."""
+    if not (check.name == "target_python" and check.detail_key == "detail.no_python_found"):
+        return []
+    return [Remedy("py-pick", PYTHON_PICK, "remedy.install_python", danger=True)]
+
+
+_RULES = (_pip_dep_remedies, _label_env_remedies, _torch_remedies, _onnxruntime_remedies,
+          _camera_privacy_remedies, _python_pick_remedies)
+
+
+def _install_target(python_exe: str | None) -> str | None:
+    """The interpreter to pip-install into; None for the frozen app (not a Python)."""
+    py = python_exe or sys.executable
+    if getattr(sys, "frozen", False) and py == sys.executable:
+        return None
+    return py
+
+
 def remedies_for(check, report, system=None, python_exe=None, py_version=None,
                  env=None, conda_exe=_UNSET) -> list[Remedy]:
     """Return the remediation actions for a single check (may be empty). ``env`` is the active
@@ -95,80 +224,17 @@ def remedies_for(check, report, system=None, python_exe=None, py_version=None,
     toward a conda env vs a plain venv and flags installs into a shared environment.
     ``conda_exe`` is a resolved conda path (from :func:`envtype.find_conda`); pass it explicitly
     (the GUI computes it once) to avoid re-scanning the filesystem per check."""
-    system = system or platform.system()
-    py = python_exe or sys.executable
-    if getattr(sys, "frozen", False) and py == sys.executable:
-        py = None                                  # the frozen app binary is not a Python target
-    pyver = py_version or tuple(sys.version_info[:2])
-    env = env or detect_environment()
-    if conda_exe is _UNSET:                        # explicit None means "no conda available"
-        conda_exe = find_conda()
-    name = check.name
-    st = check.status
-    out: list[Remedy] = []
-
-    # Missing pip dependency with an available wheel -> install it. Requires a real interpreter to
-    # install INTO (py is None only in a frozen binary with no target picked - can't pip there).
-    if (check.category == "dependencies" and check.fix_dists
-            and st in (Status.WARN, Status.FAIL) and py is not None):
-        installable, _ = health.missing_fix_dists(report)
-        shared_note = "remedy.note_shared_env" if env.is_shared else None
-        for dist in check.fix_dists:
-            if dist == "torch" or dist not in installable:
-                continue
-            out.append(Remedy(f"pip:{name}:{dist}", PIP, "remedy.install_dist",
-                              fmt={"dist": dist}, note_key=shared_note,
-                              argv=[py, "-m", "pip", "install", "--upgrade", dist]))
-
-    # mediapipe has no wheel for this interpreter -> stand up a 3.12 environment. Prefer a conda
-    # env whenever conda is available (even from a plain venv on a machine with Anaconda
-    # installed but not on PATH - offering a winget Python 3.12 there is silly); only fall back
-    # to a system Python 3.12 + venv when there is no conda at all. If a dedicated autolabel env
-    # is already ready (the create remedy succeeded), offer nothing - the job is done.
-    if name == "wheels:mediapipe" and st is Status.WARN and not _autolabel_env_ready(report):
-        if env.is_conda() or conda_exe:
-            out.append(Remedy("conda:label", CONDA_ENV, "remedy.create_conda_label",
-                              danger=True, note_key="remedy.note_conda_env", conda_exe=conda_exe))
-        else:
-            out.append(_python312_remedy(system))
-            out.append(Remedy("venv:label", VENV_LABEL, "remedy.create_venv_label", danger=True,
-                              note_key="remedy.no_py312"))
-
-    # torch build problem the provisioner can fix -> run it (GPU-aware, non-interactive).
-    # Suppressed above the torch wheel ceiling (e.g. Python 3.14+), where no wheel resolves and
-    # the install would only fail - mirroring how the mediapipe path is ceiling-gated.
-    torch_ceiling = health.WHEEL_PY_CEILING.get("torch")
-    if (name == "torch_build" and st is Status.WARN and py is not None
-            and any(frag in check.detail for frag in _TORCH_REINSTALL_HELPS)
-            and not (torch_ceiling and pyver > torch_ceiling)):
-        # Install torch straight INTO the target interpreter with pip; the runner appends the
-        # GPU-appropriate --index-url (from the provisioner's detect(), which runs where setup-ready
-        # IS - the app/dev env). Do NOT run `-m setup_ready.doctor` in the target: the target env
-        # (an arbitrary picked conda env) generally does not have setup-ready installed.
-        out.append(Remedy("torch", TORCH, "remedy.install_torch",
-                          argv=[py, "-m", "pip", "install", "--upgrade", "torch"]))
-
-    # onnxruntime absent -> install the OS-appropriate build so GPU/NPU accelerators can be
-    # detected and tested. DirectML is the universal Windows runtime (any DX12 GPU/NPU).
-    if name == "accelerators" and st is Status.INFO and "not installed" in check.detail and py is not None:
-        dist = "onnxruntime-directml" if system == "Windows" else "onnxruntime"
-        out.append(Remedy("pip:onnxruntime", PIP, "remedy.install_onnxruntime",
-                          argv=[py, "-m", "pip", "install", "--upgrade", dist]))
-
-    # Windows desktop-app camera consent is off -> open the exact settings page.
-    if name == "camera_privacy" and st is Status.WARN and system == "Windows":
-        out.append(Remedy("camset", OPEN_SETTINGS, "remedy.open_camera_settings",
-                          settings_uri="ms-settings:privacy-webcam"))
-
-    # No Python on the machine (a frozen binary with nothing to delegate to) -> offer to install
-    # one, letting the user pick the version (the GUI resolves it to a winget/brew/apt command).
-    if name == "target_python" and st is Status.WARN and "no Python" in check.detail:
-        out.append(Remedy("py-pick", PYTHON_PICK, "remedy.install_python", danger=True))
-
-    return out
+    ctx = _Context(
+        report=report,
+        system=system or platform.system(),
+        py=_install_target(python_exe),
+        pyver=tuple(py_version or sys.version_info[:2]),
+        env=env or detect_environment(),
+        conda_exe=find_conda() if conda_exe is _UNSET else conda_exe)
+    return [rem for rule in _RULES for rem in rule(check, ctx)]
 
 
-def _autolabel_env_ready(report) -> bool:
+def autolabel_env_ready(report) -> bool:
     """True if the report already shows a ready dedicated autolabel env (so the create-env
     remedy should not be offered again)."""
     return any(c.name == "autolabel_env" and c.status is Status.OK for c in report.checks)
@@ -179,11 +245,10 @@ def fix_all_safe(report, python_exe=None, features=None) -> list[Remedy]:
     offered explicitly per-check because the build choice is GPU-dependent). ``features`` scopes it
     to one use-case profile: only deps whose check belongs to those features are installed (None =
     every feature), so 'Make ready' in the AI profile does not pull the labeling stack."""
-    py = python_exe or sys.executable
-    if getattr(sys, "frozen", False) and py == sys.executable:
+    py = _install_target(python_exe)
+    if py is None:
         return []                                  # frozen app is not a pip target; pick an env first
-    installable, _ = health.missing_fix_dists(report)
-    dists = [d for d in installable if d != "torch"]
+    dists, _, _ = health.pip_fix_plan(report)
     if features is not None:
         wanted = {d for c in report.checks for d in c.fix_dists if c.feature in features}
         dists = [d for d in dists if d in wanted]

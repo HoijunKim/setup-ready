@@ -17,11 +17,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "src"))
 
-from PIL import Image                                    # noqa: E402
-from PySide6 import QtCore, QtGui                        # noqa: E402
-from PySide6.QtSvg import QSvgRenderer                   # noqa: E402
+from PIL import Image  # noqa: E402
+from PySide6 import QtCore, QtGui  # noqa: E402
+from PySide6.QtSvg import QSvgRenderer  # noqa: E402
 
-from setup_ready import icons, theme                       # noqa: E402
+from setup_ready import icons, theme  # noqa: E402
 
 SIZE = 256
 ICO_SIZES = [(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]

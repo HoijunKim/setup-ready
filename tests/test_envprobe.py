@@ -118,7 +118,7 @@ def test_resolve_auto_skips_old_python():
 def test_resolve_auto_picks_first_good(monkeypatch):
     monkeypatch.setattr(envprobe, "find_target_pythons", lambda **k: ["/old", "/good"])
     prober = lambda e: {"ok": True, "version": [3, 8]} if e == "/old" else {"ok": True, "version": [3, 12]}
-    exe, probe = envprobe.resolve_target_python(prober=prober)
+    exe, _probe = envprobe.resolve_target_python(prober=prober)
     assert exe == "/good"
 
 
@@ -172,3 +172,11 @@ def test_child_env_noop_when_not_frozen(monkeypatch):
 def test_target_version_tuple():
     assert envprobe.target_version_tuple({"version": [3, 12, 3]}) == (3, 12, 3)
     assert envprobe.target_version_tuple(None) is None
+
+
+def test_probe_script_dists_are_generated_from_the_feature_table():
+    from setup_ready import envprobe, health
+    dists = envprobe.probe_dists()
+    expected = {d for f in health.FEATURES for d, _ in f.dists}
+    assert {d for d, _ in dists} == expected and len(dists) == len(expected)
+    assert repr(dists) in envprobe.PROBE_SRC          # the child script carries the same list

@@ -43,7 +43,8 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
+from typing import Any
 
 from . import envprobe, health, winproc
 
@@ -296,7 +297,8 @@ def driver_install_hint(family: str | None, system: str) -> dict:
                     "warning": "Prefer ubuntu-drivers under Secure Boot (auto-signs the module). "
                                "Reboot required; can break X/Wayland if mismatched."}
         if family == "dnf":
-            return {"command": "sudo dnf install -y nvidia-open   # or: sudo dnf module install nvidia-driver:latest-dkms",
+            return {"command": ("sudo dnf install -y nvidia-open   "
+                                "# or: sudo dnf module install nvidia-driver:latest-dkms"),
                     "warning": "open modules require Turing+; Maxwell/Pascal/Volta need the "
                                "proprietary branch. Reboot required."}
         if family == "pacman":
@@ -355,7 +357,7 @@ def _run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
 def detect_gpu() -> dict:
     """Detect NVIDIA GPU presence, driver version and the driver's max CUDA."""
     smi = find_nvidia_smi()
-    info = {"has_gpu": False, "nvidia_smi": smi, "driver_version": None,
+    info: dict[str, Any] = {"has_gpu": False, "nvidia_smi": smi, "driver_version": None,
             "cuda_max": None, "gpus": []}
     if not smi:
         return info
@@ -612,10 +614,7 @@ def _elevate_argv(extra_args: list[str] | None = None) -> list[str]:
     executable, so it re-runs itself with the same args; a normal interpreter must re-run
     as ``-m setup_ready.doctor`` (NOT ``sys.argv[0]``, the doctor.py path / console .exe,
     which would run the module as a bare script and crash on ``from . import health``)."""
-    if is_frozen():
-        args = list(sys.argv[1:])
-    else:
-        args = ["-m", "setup_ready.doctor", *sys.argv[1:]]
+    args = list(sys.argv[1:]) if is_frozen() else ["-m", "setup_ready.doctor", *sys.argv[1:]]
     if extra_args:
         args += extra_args
     return args
@@ -630,7 +629,9 @@ def elevate_relaunch(extra_args: list[str] | None = None) -> bool:
         return False
     try:
         import ctypes
-        params = " ".join('"%s"' % a for a in _elevate_argv(extra_args))
+        # list2cmdline applies the MSVCRT quoting rules, so an argument with embedded quotes or a
+        # trailing backslash (e.g. --python "C:\Py\") survives the round trip intact.
+        params = subprocess.list2cmdline(_elevate_argv(extra_args))
         rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, None, 1)
         return int(rc) > 32  # >32 = UAC accepted; <=32 = denied/failed
     except Exception:
@@ -648,77 +649,86 @@ def _child_stdout():
         return None
 
 
+def _confirm(prompt: str, stream=None) -> bool:
+    """Ask a y/N question on ``stream`` (default: the current stdout). A closed or empty stdin
+    (CI, cron, a subprocess) declines, so an unattended run never proceeds by accident."""
+    print(prompt, end="", file=stream or sys.stdout, flush=True)
+    try:
+        return input().strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def _maybe_elevate(actions: list[Action], elevated: bool, allow_elevate: bool,
+                   dry_run: bool) -> None:
+    """Windows: relaunch under UAC when a privileged action needs it and --elevate allows it.
+    Exits this process when the elevated copy starts. Dry-run never prompts or relaunches."""
+    if (elevated or not allow_elevate or dry_run or os.name != "nt"
+            or not any(a.needs_admin for a in actions)):
+        return
+    if elevate_relaunch():
+        print("Relaunching with administrator privileges (UAC). This window can be closed.")
+        sys.exit(0)
+    print("UAC elevation was denied; privileged steps will be skipped.", file=sys.stderr)
+
+
+def _run_action(a: Action, assume_yes: bool, elevated: bool) -> dict:
+    """Run one (non-dry-run) plan action and return its result entry."""
+    entry: dict = {"step": a.step, "command": a.command, "needs_admin": a.needs_admin}
+
+    # Manual (template / unresolved) actions are printed for the user to run.
+    if a.manual:
+        print(f"\n[manual] run this yourself in an elevated shell "
+              f"(edit placeholders as noted):\n  {a.command}")
+        entry["status"] = "manual"
+        return entry
+
+    if a.danger and not assume_yes:
+        print(f"\n[DANGER] {a.step}: {a.rationale}\n  {a.command}")
+        if not _confirm("  Proceed? [y/N] "):
+            entry["status"] = "skipped"
+            return entry
+
+    run_cmd = a.command
+    if a.needs_admin and not elevated:
+        if os.name == "nt":                  # Windows without elevation: instruct, never run
+            entry["status"] = "needs-admin (run in an elevated shell or pass --elevate)"
+            return entry
+        if not run_cmd.strip().startswith("sudo"):
+            run_cmd = "sudo " + run_cmd
+        entry["command"] = run_cmd
+
+    print(f"\n$ {run_cmd}")
+    # A non-admin action with an exact argv runs without a shell (spaces in the interpreter path
+    # are preserved). Admin actions, and any action without an argv, are shell strings
+    # (winget/apt chains with &&, the sudo prefix above).
+    # Child stdout -> stderr so a JSON report on stdout stays parseable; child_env() keeps a
+    # frozen binary's bundled libs out of the child's loader path.
+    cmd: str | list[str] = run_cmd
+    use_shell = a.needs_admin or a.argv is None
+    if not use_shell and a.argv is not None:
+        cmd = a.argv
+    try:
+        rc = subprocess.call(cmd, shell=use_shell,
+                             stdout=_child_stdout(), env=envprobe.child_env(),
+                             **winproc.no_window_kwargs())
+    except OSError as e:                     # missing executable / bad cwd: report, never crash
+        print(f"error: {e}", file=sys.stderr)
+        rc = 127
+    entry["returncode"] = rc
+    entry["status"] = "ok" if rc == 0 else "failed"
+    return entry
+
+
 def run_actions(actions: list[Action], assume_yes: bool, dry_run: bool,
                 allow_elevate: bool) -> list[dict]:
     """Execute plan actions. Privileged actions are gated and sudo/UAC-aware."""
-    results = []
     elevated = is_admin()
-
-    if (any(a.needs_admin for a in actions) and not elevated and allow_elevate
-            and os.name == "nt" and not dry_run):   # dry-run must never prompt/relaunch
-        if elevate_relaunch():
-            print("Relaunching with administrator privileges (UAC). This window can be closed.")
-            sys.exit(0)
-        print("UAC elevation was denied; privileged steps will be skipped.", file=sys.stderr)
-
-    for a in actions:
-        entry = {"step": a.step, "command": a.command, "needs_admin": a.needs_admin}
-
-        # Dry-run NEVER prompts or executes - just report the intended command.
-        if dry_run:
-            entry["status"] = "dry-run"
-            results.append(entry)
-            continue
-
-        # Manual (template / unresolved) actions are printed for the user to run.
-        if a.manual:
-            print(f"\n[manual] run this yourself in an elevated shell "
-                  f"(edit placeholders as noted):\n  {a.command}")
-            entry["status"] = "manual"
-            results.append(entry)
-            continue
-
-        if a.danger and not assume_yes:
-            print(f"\n[DANGER] {a.step}: {a.rationale}\n  {a.command}")
-            try:
-                proceed = input("  Proceed? [y/N] ").strip().lower() in ("y", "yes")
-            except EOFError:               # closed/empty stdin -> do not run a danger action
-                proceed = False
-            if not proceed:
-                entry["status"] = "skipped"
-                results.append(entry)
-                continue
-
-        run_cmd = a.command
-        use_shell = a.needs_admin
-        if a.needs_admin and not elevated:
-            # POSIX: prefix sudo; Windows without elevation: instruct.
-            if os.name != "nt":
-                if not run_cmd.strip().startswith("sudo"):
-                    run_cmd = "sudo " + run_cmd
-                entry["command"] = run_cmd
-            else:
-                entry["status"] = "needs-admin (run in an elevated shell or pass --elevate)"
-                results.append(entry)
-                continue
-
-        print(f"\n$ {run_cmd}")
-        # Non-admin actions run from their exact argv list (no shell, spaces
-        # preserved). Admin actions are shell strings (winget/apt with &&, sudo).
-        # Child stdout -> stderr so a JSON report on stdout stays parseable; child_env()
-        # keeps a frozen binary's bundled libs out of the child's loader path.
-        child_out = _child_stdout()
-        cenv = envprobe.child_env()
-        if a.argv is not None and not use_shell:
-            rc = subprocess.call(a.argv, stdout=child_out, env=cenv,
-                                 **winproc.no_window_kwargs())
-        else:
-            rc = subprocess.call(run_cmd, shell=use_shell, stdout=child_out, env=cenv,
-                                 **winproc.no_window_kwargs())
-        entry["returncode"] = rc
-        entry["status"] = "ok" if rc == 0 else "failed"
-        results.append(entry)
-    return results
+    _maybe_elevate(actions, elevated, allow_elevate, dry_run)
+    if dry_run:                              # dry-run NEVER prompts or executes
+        return [{"step": a.step, "command": a.command, "needs_admin": a.needs_admin,
+                 "status": "dry-run"} for a in actions]
+    return [_run_action(a, assume_yes, elevated) for a in actions]
 
 
 # --------------------------------------------------------------------------- #
@@ -921,7 +931,7 @@ def _delegated_numpy_abi(probe):
     """numpy-ABI check for the *target* interpreter, from the remote probe (the target's
     scipy/mediapipe/torch imports, run there). Mirrors health.check_numpy_abi's verdicts:
     a genuine numpy-ABI break is FAIL, an unrelated import failure is WARN."""
-    from .health import Check, Status, _ABI_SIGNATURE
+    from .health import _ABI_SIGNATURE, Check, Status
     abi = (probe or {}).get("numpy_abi", {})
     major = abi.get("numpy_major")
     if major is None:
@@ -930,7 +940,8 @@ def _delegated_numpy_abi(probe):
     if major < 2:
         return Check("numpy_abi", "dependencies", Status.OK,
                      f"numpy {major}.x on target - no cross-package ABI risk")
-    abi_broken, other_broken = [], []
+    abi_broken: list[str] = []
+    other_broken: list[str] = []
     for entry in abi.get("broken", []):
         (abi_broken if _ABI_SIGNATURE.search(entry) else other_broken).append(entry)
     t = (probe or {}).get("torch", {})
@@ -971,7 +982,8 @@ def _delegated_report(active_probe, camera, port, only, target_exe, probe):
             if target_exe is None:
                 report.checks.insert(0, Check("target_python", "system", Status.WARN,
                                               "no Python 3.10+ found on this machine",
-                                              hint=_install_python_hint()))
+                                              hint=_install_python_hint(),
+                                              detail_key="detail.no_python_found"))
             else:
                 report.checks.insert(0, Check("target_python", "system", Status.WARN,
                                               f"could not probe target interpreter: {target_exe}",
@@ -1031,19 +1043,50 @@ def build_report(probe=False, camera=0, port=None, only=None, python=None):
     builds the local report. Host / device / workspace checks always run natively.
 
     ``python`` that points at this same frozen binary is ignored (treated as auto-resolve) so a GUI
-    env picker defaulting to ``sys.executable`` cannot reintroduce the self-exec loop."""
+    env picker defaulting to ``sys.executable`` cannot reintroduce the self-exec loop.
+
+    The local report (normal interpreter scanning itself) runs in a fresh child process, never in
+    the caller: a long-lived GUI that imported torch/cv2 itself would keep the first-imported
+    build cached, so a rescan after a reinstall would report the OLD build, and a native crash in
+    that import would take the window down with it."""
     if python and python == sys.executable:
-        python = None                              # never target the frozen app as an interpreter
+        python = None                              # the running interpreter: scan it locally
     if not (python or is_frozen()):
-        return build_local_report(probe, camera, port, only)
+        return isolated_local_report(probe, camera, port, only)
     target_exe, eprobe = envprobe.resolve_target_python(explicit=python)
     return _delegated_report(probe, camera, port, only, target_exe, eprobe)
+
+
+ISOLATED_SCAN_TIMEOUT = 600   # seconds; covers nvidia-smi + webcam/serial probes on a slow box
+
+
+def isolated_local_report(probe=False, camera=0, port=None, only=None, runner=subprocess.run):
+    """:func:`build_local_report`, computed by ``python -m setup_ready.doctor --json`` in a child
+    of this same interpreter and rebuilt from its JSON. Raises RuntimeError when the child does
+    not produce a report (its stderr tail is in the message)."""
+    cmd = [sys.executable, "-m", "setup_ready.doctor", "--json", "--camera", str(camera)]
+    if probe:
+        cmd.append("--probe")
+    if port:
+        cmd += ["--port", port]
+    if only:
+        cmd += ["--only", *sorted(only)]
+    p = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+               timeout=ISOLATED_SCAN_TIMEOUT, env=envprobe.child_env(),
+               **winproc.no_window_kwargs())
+    try:
+        data = json.loads(p.stdout)
+    except ValueError:
+        tail = (p.stderr or "").strip()[-800:]
+        raise RuntimeError(f"health scan process failed (exit {p.returncode}): {tail}") from None
+    return health.report_from_dict(data)
 
 
 def _run_health_check(args) -> int:
     only = set(args.only) if args.only else None
     delegating = bool(args.python) or is_frozen()
     pyver = None
+    target_exe: str | None
 
     if not delegating:
         report = build_local_report(args.probe, args.camera, args.port, only)
@@ -1058,36 +1101,38 @@ def _run_health_check(args) -> int:
     else:
         health.safe_print(health.render_report(report))
 
+    rc = report.exit_code(strict=args.strict)
     if args.fix:
         # a delegated target without a clean probe is not a valid pip target
         fix_target = None if (delegating and pyver is None) else target_exe
-        _run_fix(args, report, python_exe=fix_target, python_version=pyver)
+        if _run_fix(args, report, python_exe=fix_target, python_version=pyver) != 0:
+            rc = 1                             # a failed --fix install must not exit 0
+    return rc
 
-    return report.exit_code(strict=args.strict)
 
-
-def _run_fix(args, report, python_exe=None, python_version=None) -> None:
+def _run_fix(args, report, python_exe=None, python_version=None) -> int:
     """Opt-in: pip-install the missing (installable) feature dependencies into
     ``python_exe`` (the resolved target interpreter, never the frozen binary). Wheel
     availability is judged against ``python_version`` (the target's, not this process's),
     so a dep with no wheel for the target is blocked, not retried. All progress (and pip's
     own output) goes to stderr so stdout stays a clean report - critical under --json.
-    torch is left to --install so the correct GPU wheel is chosen."""
+    torch is left to --install so the correct GPU wheel is chosen.
+
+    Returns pip's exit code, or 0 when nothing was run (nothing to do, declined, dry-run)."""
     log = sys.stderr
     if not python_exe:
         print("[fix] no target Python found to install into - install Python 3.12 first "
               "(or pass --python PATH).", file=log)
-        return
-    installable, blocked = health.missing_fix_dists(report, py=python_version)
+        return 0
+    installable, blocked, torch_wanted = health.pip_fix_plan(report, py=python_version)
     for b in blocked:
         print(f"[fix] cannot install {b}", file=log)
-    if "torch" in installable:
-        installable.remove("torch")
+    if torch_wanted:
         print("[fix] torch is skipped here - use `--install` for the correct GPU wheel.",
               file=log)
     if not installable:
         print("[fix] nothing to install.", file=log)
-        return
+        return 0
 
     if python_exe == sys.executable:
         if sys.prefix == getattr(sys, "base_prefix", sys.prefix):
@@ -1100,51 +1145,84 @@ def _run_fix(args, report, python_exe=None, python_version=None) -> None:
     print("\n$ " + " ".join(cmd), file=log)
     if getattr(args, "dry_run", False):           # --dry-run: print, never install/prompt
         print("[fix] dry-run: not installed.", file=log)
-        return
-    if not args.yes:
-        print("Run this install? [y/N] ", end="", file=log, flush=True)
-        try:
-            ans = input()
-        except EOFError:          # closed/empty stdin (CI, cron, subprocess) -> decline
-            ans = ""
-        if ans.strip().lower() not in ("y", "yes"):
-            print("Aborted.", file=log)
-            return
-    rc = subprocess.call(cmd, stdout=_child_stdout(), env=envprobe.child_env(),
-                         **winproc.no_window_kwargs())
+        return 0
+    if not args.yes and not _confirm("Run this install? [y/N] ", stream=log):
+        print("Aborted.", file=log)
+        return 0
+    try:
+        rc = subprocess.call(cmd, stdout=_child_stdout(), env=envprobe.child_env(),
+                             **winproc.no_window_kwargs())
+    except OSError as e:                          # target interpreter vanished / not executable
+        print(f"[fix] could not run pip: {e}", file=log)
+        return 127
     print("Done - re-run the doctor to confirm." if rc == 0
           else "pip install failed; see the resolver error above.", file=log)
+    return rc
+
+
+def _retarget_state(state: dict, explicit_python: str | None) -> int:
+    """Point the provisioning ``state`` at the external target interpreter (frozen binary or
+    --python): pip installs into the target, and its own Python/torch are what get planned
+    against. Returns 0, or 2 when there is no usable target."""
+    target_exe, probe = envprobe.resolve_target_python(explicit=explicit_python)
+    if target_exe is None:
+        print("no target Python found to install torch into; install Python 3.12 "
+              "first (or pass --python PATH).", file=sys.stderr)
+        return 2
+    if probe is None:
+        print(f"could not probe target interpreter {target_exe} (not a working "
+              "Python 3.10+?); cannot plan a torch install.", file=sys.stderr)
+        return 2
+    state["os"]["python_exe"] = target_exe
+    pyver = envprobe.target_version_tuple(probe)
+    if pyver:                                    # report the target's version, not ours
+        state["os"]["python"] = ".".join(str(n) for n in pyver)
+    state["torch"] = envprobe.torch_state_from(probe)
+    return 0
+
+
+def channel_override(backend: str) -> dict | None:
+    """The ``recommended`` entry for a manual --backend channel, or None when it is invalid."""
+    b = backend.lower()
+    if not re.fullmatch(r"cpu|mps|cu\d{2,4}", b):
+        return None
+    return {
+        "channel": b,
+        "index_url": None if b == "mps" else (CPU_INDEX_URL if b == "cpu" else WHL_BASE + b),
+        "reason": f"channel overridden to '{b}' via --backend.",
+    }
+
+
+def _execute_plan(args, plan: Plan, delegating: bool) -> int:
+    """Confirm, run and (locally) verify the torch provisioning plan. Returns 1 if a step failed."""
+    if not args.yes and not args.dry_run and not _confirm("\nRun the plan above? [y/N] "):
+        print("Aborted.")
+        return 0
+    results = run_actions(plan.primary, assume_yes=args.yes, dry_run=args.dry_run,
+                          allow_elevate=args.elevate)
+    failed = [r for r in results if r.get("status") == "failed"]
+    if not args.dry_run and not failed and any(r.get("status") == "ok" for r in results):
+        if delegating:
+            # verify_torch() would inspect this binary's bundle, not the target.
+            print("\nInstalled into the target interpreter; re-run the doctor to verify.")
+        else:
+            print("\nVerifying install...")
+            print(verify_torch().get("message", ""))
+    return 1 if failed else 0
 
 
 def _run_torch_provision(args) -> int:
     state = detect()
     delegating = bool(args.python) or is_frozen()
-    if delegating:
-        target_exe, probe = envprobe.resolve_target_python(explicit=args.python)
-        if target_exe is None:
-            print("no target Python found to install torch into; install Python 3.12 "
-                  "first (or pass --python PATH).", file=sys.stderr)
-            return 2
-        if probe is None:
-            print(f"could not probe target interpreter {target_exe} (not a working "
-                  "Python 3.10+?); cannot plan a torch install.", file=sys.stderr)
-            return 2
-        state["os"]["python_exe"] = target_exe      # pip installs into the target, not us
-        pyver = envprobe.target_version_tuple(probe)
-        if pyver:                                    # report the target's version, not ours
-            state["os"]["python"] = ".".join(str(n) for n in pyver)
-        state["torch"] = envprobe.torch_state_from(probe)
+    if delegating and _retarget_state(state, args.python):
+        return 2
     if args.backend:  # manual channel override
-        b = args.backend.lower()
-        if not re.fullmatch(r"cpu|mps|cu\d{2,4}", b):
+        rec = channel_override(args.backend)
+        if rec is None:
             print(f"invalid --backend '{args.backend}'; expected cpu, mps, or cuXXX "
                   "(e.g. cu128).", file=sys.stderr)
             return 2
-        state["recommended"] = {
-            "channel": b,
-            "index_url": None if b in ("mps",) else (CPU_INDEX_URL if b == "cpu" else WHL_BASE + b),
-            "reason": f"channel overridden to '{b}' via --backend.",
-        }
+        state["recommended"] = rec
 
     plan = build_plan(state, args.packages, use_ltt=args.use_ltt, system_cuda=args.system_cuda)
 
@@ -1163,27 +1241,7 @@ def _run_torch_provision(args) -> int:
     # progress (and pip/winget output from run_actions) to stderr so stdout stays parseable.
     sink = contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext()
     with sink:
-        if not args.yes and not args.dry_run:
-            try:
-                ans = input("\nRun the plan above? [y/N] ").strip().lower()
-            except EOFError:                # closed/empty stdin (CI, cron) -> decline
-                ans = ""
-            if ans not in ("y", "yes"):
-                print("Aborted.")
-                return 0
-
-        results = run_actions(plan.primary, assume_yes=args.yes, dry_run=args.dry_run,
-                              allow_elevate=args.elevate)
-        failed = [r for r in results if r.get("status") == "failed"]
-        if not args.dry_run and not failed and any(r.get("status") == "ok" for r in results):
-            if delegating:
-                # verify_torch() would inspect this binary's bundle, not the target.
-                print("\nInstalled into the target interpreter; re-run the doctor to verify.")
-            else:
-                print("\nVerifying install...")
-                v = verify_torch()
-                print(v.get("message", ""))
-        return 1 if failed else 0
+        return _execute_plan(args, plan, delegating)
 
 
 def _verify_target(args) -> int:

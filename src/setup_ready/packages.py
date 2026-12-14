@@ -5,6 +5,7 @@ the argv off the UI thread - so this stays unit-testable.
 from __future__ import annotations
 
 import json
+import os
 import re
 
 # Curated "common packages" checklist, grouped into categories. Each category is
@@ -240,7 +241,7 @@ def conda_create_argv(conda_exe, *, name=None, prefix=None, python=None, specs=(
         return argv + ["--clone", clone]
     argv += _channels(channels, override_channels)
     if python:
-        argv.append("python={}".format(python))
+        argv.append(f"python={python}")
     return argv + list(specs)
 
 
@@ -331,6 +332,14 @@ def extract_freeze_body(text):
     return ("\n".join(out) + "\n") if out else ""
 
 
+def freeze_has_unportable_lines(body):
+    """True when a freeze body pins something a fresh venv may not reproduce: editable (-e) or VCS
+    installs, ``name @ url`` direct references, or local wheel files."""
+    return any(ln.strip().startswith(("-e ", "git+", "hg+", "svn+"))
+               or " @ " in ln or ln.strip().endswith(".whl")
+               for ln in body.splitlines())
+
+
 def conda_search_argv(conda_exe, query, *, channels=("conda-forge",), override_channels=True):
     # read-only, hits the network; NO env flag (search targets channels, not an env)
     return _conda(conda_exe) + ["search", "--json", *_channels(channels, override_channels), query]
@@ -352,6 +361,11 @@ def conda_clean_argv(conda_exe, *, all=True, tarballs=False, index_cache=False,
     if json:
         argv.append("--json")
     return argv
+
+
+def is_micromamba(exe):
+    """micromamba's `run` streams natively and rejects conda's --no-capture-output flag."""
+    return "micromamba" in os.path.basename(exe or "").lower()
 
 
 def conda_run_pip_argv(conda_exe, pip_args, *, name=None, prefix=None, micromamba=False):
@@ -528,7 +542,7 @@ def filter_rows(rows, query):
 
 def pypi_info_url(name):
     """The PyPI JSON API URL for an exact package name. Caller fetches it (off the UI thread)."""
-    return "https://pypi.org/pypi/{}/json".format(name)
+    return f"https://pypi.org/pypi/{name}/json"
 
 
 def pypi_search_url(query):

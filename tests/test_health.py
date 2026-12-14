@@ -1,8 +1,9 @@
 """Tests for the full-system health check (pure logic; no hardware, no real installs)."""
-import pytest
+import json
+from pathlib import Path
 
 from setup_ready import health
-from setup_ready.health import Check, Status, HealthReport, DepInfo
+from setup_ready.health import Check, DepInfo, HealthReport, Status
 
 
 def test_environment_check_is_opt_in():
@@ -432,17 +433,17 @@ def test_serial_passive_lists_candidates():
 
 def test_serial_active_requires_port():
     prober = make_prober({"serial": True})
-    checks = health.check_serial(active=True, port=None, prober=prober, lister=lambda: [])
+    checks = health.check_serial(active=True, port=None, prober=prober, lister=list)
     probe = next(c for c in checks if c.name == "serial_probe")
     assert probe.status is Status.WARN and "--port" in probe.detail
 
 
 def test_serial_active_ok_and_silent():
     prober = make_prober({"serial": True})
-    ok = health.check_serial(active=True, port="COM3", prober=prober, lister=lambda: [],
+    ok = health.check_serial(active=True, port="COM3", prober=prober, lister=list,
                              opener=lambda p, b, ch: ("ok", "streaming"))
     assert next(c for c in ok if c.name == "serial_probe").status is Status.OK
-    silent = health.check_serial(active=True, port="COM3", prober=prober, lister=lambda: [],
+    silent = health.check_serial(active=True, port="COM3", prober=prober, lister=list,
                                  opener=lambda p, b, ch: ("silent", "0 valid samples"))
     probe = next(c for c in silent if c.name == "serial_probe")
     assert probe.status is Status.WARN and "baud" in probe.hint
@@ -465,11 +466,42 @@ def test_config_file_present_and_absent(tmp_path):
     assert health.check_config_file(str(tmp_path)).status is Status.OK
 
 
-def test_out_writable_creates_and_probes(tmp_path):
+def test_out_writable_probes_without_creating(tmp_path):
     c = health.check_out_writable(str(tmp_path))
-    assert c.status is Status.OK
-    assert (tmp_path / "outputs").exists()
+    assert c.status is Status.OK and c.detail_key == "detail.out_creatable"
+    assert not (tmp_path / "outputs").exists()      # a scan makes no changes
     assert str(tmp_path) in c.detail        # reports the resolved absolute path
+    (tmp_path / "outputs").mkdir()
+    assert health.check_out_writable(str(tmp_path)).detail_key == "detail.out_writable"
+    assert list((tmp_path / "outputs").iterdir()) == []   # probe file cleaned up
+
+
+def test_out_writable_warns_when_path_is_a_file(tmp_path):
+    (tmp_path / "outputs").write_text("x", encoding="utf-8")
+    c = health.check_out_writable(str(tmp_path))
+    assert c.status is Status.WARN and "not a folder" in c.detail
+
+
+def test_report_json_round_trip_keeps_i18n_and_fix_handles():
+    rep = HealthReport([Check("dep:label:mediapipe", "dependencies", Status.WARN, "missing",
+                              hint="pip install mediapipe", feature="label", extra="label",
+                              fix_dists=("mediapipe",), detail_key="detail.dep_missing",
+                              detail_args={"path": Path("/x")},
+                              hint_key="hint.k", hint_args={"n": 1})])
+    back = health.report_from_dict(json.loads(json.dumps(health.to_dict(rep))))
+    c = back.checks[0]
+    assert (c.status, c.fix_dists, c.feature, c.detail_key) == (
+        Status.WARN, ("mediapipe",), "label", "detail.dep_missing")
+    assert c.detail_args == {"path": str(Path("/x"))}
+    assert c.hint_args == {"n": 1}
+
+
+def test_pip_fix_plan_routes_torch_out():
+    rep = HealthReport([Check("a", "dependencies", Status.WARN, fix_dists=("torch", "numpy")),
+                        Check("b", "dependencies", Status.FAIL, fix_dists=("mediapipe",))])
+    inst, blocked, torch_wanted = health.pip_fix_plan(rep, py=(3, 13))
+    assert inst == ["numpy"] and torch_wanted
+    assert blocked and "mediapipe" in blocked[0]
 
 
 def test_disk_headroom_low_and_high(tmp_path):

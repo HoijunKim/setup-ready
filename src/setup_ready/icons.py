@@ -35,7 +35,8 @@ _PATHS = {
     "upgrade": '<path d="M12 20V6"/><path d="M6.5 11.5 12 6l5.5 5.5"/><path d="M7 4h10"/>',
     "create": '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 9v6M9 12h6"/>',
     "clone": ('<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/>'
-              '<path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>'),
+              '<path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5'
+              'h2.5"/>'),
     "cancel": '<path d="M6 6l12 12M18 6 6 18"/>',
     # theme-menu icons
     "sun": ('<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.3M12 19.2v2.3M4.9 4.9l1.6 1.6'

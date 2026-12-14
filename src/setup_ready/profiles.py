@@ -14,9 +14,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-# health.CATEGORIES, kept in sync (imported lazily to keep this module dependency-light for tests).
-_ALL_CATEGORIES = ("system", "dependencies", "gpu/torch", "devices", "workspace")
-_ALL_FEATURES = ("core", "acquire", "label", "train", "ui")
+from .health import CATEGORIES, FEATURES
+
+_ALL_CATEGORIES = CATEGORIES
+_ALL_FEATURES = tuple(f.name for f in FEATURES)
 _ALL_TESTS = ("gpu", "accelerator", "cpu", "camera", "autolabel")
 
 
@@ -59,9 +60,7 @@ def shows(profile: Profile, category: str, feature: str | None = None) -> bool:
     """Whether a check in ``category`` (with optional dependency ``feature``) belongs to this profile."""
     if category not in profile.categories:
         return False
-    if feature is not None and feature not in profile.features:
-        return False
-    return True
+    return not (feature is not None and feature not in profile.features)
 
 
 def test_ids(profile: Profile) -> tuple[str, ...]:
