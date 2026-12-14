@@ -173,7 +173,7 @@ class RemedyWorker(_SubprocessWorker):
 
 class TestWorker(_SubprocessWorker):
     """Run a functional self-test (real GPU/CPU/camera/autolabel workload) and report the
-    parsed pass/fail result. The workload prints a KLTEST marker that selftest.parse_result
+    parsed pass/fail result. The workload prints a SRTEST marker that selftest.parse_result
     turns into (ok, detail)."""
     result = QtCore.Signal(object)                   # (test_id, ok_or_none, detail)
 

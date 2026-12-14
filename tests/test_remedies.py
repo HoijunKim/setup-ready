@@ -156,7 +156,7 @@ def test_no_create_remedy_once_autolabel_env_ready():
     r = HealthReport()
     wc = Check("wheels:mediapipe", "system", Status.WARN, "no wheel for Python 3.13")
     r.add(wc)
-    r.add(Check("autolabel_env", "system", Status.OK, "autolabel env ready: kinelabel-label"))
+    r.add(Check("autolabel_env", "system", Status.OK, "autolabel env ready: label-py312"))
     # env already stood up -> the create-env button disappears (nothing left to do)
     assert remedies.remedies_for(wc, r, system="Windows", env=_CONDA, conda_exe="/x/conda") == []
 

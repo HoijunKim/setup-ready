@@ -678,8 +678,8 @@ def test_run_fix_dry_run_does_not_install(monkeypatch):
     calls = []
     monkeypatch.setattr(doctor.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
     rep = HealthReport()
-    rep.add(Check("dep:acquire:matplotlib", "dependencies", Status.WARN,
-                  fix_dists=("matplotlib",), extra="acq"))
+    rep.add(Check("dep:acquire:pyserial", "dependencies", Status.WARN,
+                  fix_dists=("pyserial",)))
     doctor._run_fix(types.SimpleNamespace(fix=True, yes=True, dry_run=True), rep,
                     python_exe="py")             # target given, so dry-run is the reason
     assert not calls                              # --dry-run must not invoke pip

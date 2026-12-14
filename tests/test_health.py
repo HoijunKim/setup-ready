@@ -23,14 +23,14 @@ def test_build_local_report_includes_environment():
 
 def test_check_autolabel_env_ready_conda():
     c = health.check_autolabel_env(root="/proj", conda_exe="/opt/conda/bin/conda",
-                                   isfile=lambda p: "kinelabel-label" in p,
+                                   isfile=lambda p: "label-py312" in p,
                                    prober=lambda p: {"py": "3.12", "mediapipe": True})
     assert c.status is Status.OK and "ready" in c.detail
 
 
 def test_check_autolabel_env_exists_but_incomplete():
     c = health.check_autolabel_env(root="/proj", conda_exe="/opt/conda/bin/conda",
-                                   isfile=lambda p: "kinelabel-label" in p,
+                                   isfile=lambda p: "label-py312" in p,
                                    prober=lambda p: {"py": "3.12", "mediapipe": False})
     assert c.status is Status.WARN and "mediapipe" in c.detail
 
@@ -95,7 +95,7 @@ def test_check_autolabel_env_prefers_ready_over_incomplete():
         return {"py": "3.12", "mediapipe": ".venv-label" in py}
 
     c = health.check_autolabel_env(root="/proj", conda_exe="/opt/conda/bin/conda",
-                                   isfile=lambda p: "kinelabel-label" in p or ".venv-label" in p,
+                                   isfile=lambda p: "label-py312" in p or ".venv-label" in p,
                                    prober=prober)
     assert c.status is Status.OK and ".venv-label" in c.detail
 
@@ -105,7 +105,7 @@ def test_check_autolabel_env_finds_micromamba_via_root_prefix():
     c = health.check_autolabel_env(
         root="/proj", conda_exe="/home/u/.local/bin/micromamba",
         environ={"MAMBA_ROOT_PREFIX": "/home/u/micromamba"},
-        isfile=lambda p: "micromamba" in p and "kinelabel-label" in p,
+        isfile=lambda p: "micromamba" in p and "label-py312" in p,
         prober=lambda p: {"py": "3.12", "mediapipe": True})
     assert c.status is Status.OK
 
@@ -138,8 +138,8 @@ def make_prober(present_map, feature_ok_map=None, versions=None, notes=None):
 
 
 ALL_PRESENT = make_prober(
-    {"numpy": True, "scipy": True, "cv2": True, "serial": True, "matplotlib": True,
-     "mediapipe": True, "torch": True, "streamlit": True},
+    {"numpy": True, "scipy": True, "cv2": True, "serial": True, "mediapipe": True,
+     "torch": True},
     versions={"numpy": "1.26.4", "scipy": "1.11.0"})
 
 
@@ -252,9 +252,8 @@ def test_dependencies_optional_missing_is_warn_with_fix():
     checks = health.check_dependencies(prober=prober)
     serial = next(c for c in checks if c.name == "dep:acquire:pyserial")
     assert serial.status is Status.WARN
-    assert serial.extra == "acq"
     assert serial.fix_dists == ("pyserial",)
-    assert "kinelabel[acq]" in serial.hint
+    assert serial.hint == "pip install pyserial"           # a real, resolvable command
 
 
 def test_dependencies_core_missing_is_remediable():
@@ -441,10 +440,10 @@ def test_serial_active_requires_port():
 def test_serial_active_ok_and_silent():
     prober = make_prober({"serial": True})
     ok = health.check_serial(active=True, port="COM3", prober=prober, lister=list,
-                             opener=lambda p, b, ch: ("ok", "streaming"))
+                             opener=lambda p, b: ("ok", "streaming"))
     assert next(c for c in ok if c.name == "serial_probe").status is Status.OK
     silent = health.check_serial(active=True, port="COM3", prober=prober, lister=list,
-                                 opener=lambda p, b, ch: ("silent", "0 valid samples"))
+                                 opener=lambda p, b: ("silent", "no data"))
     probe = next(c for c in silent if c.name == "serial_probe")
     assert probe.status is Status.WARN and "baud" in probe.hint
 
@@ -459,26 +458,19 @@ def test_windows_camera_privacy_injected():
 
 # --- workspace ------------------------------------------------------------- #
 
-def test_config_file_present_and_absent(tmp_path):
-    assert health.check_config_file(str(tmp_path)).status is Status.INFO
-    (tmp_path / "configs").mkdir()
-    (tmp_path / "configs" / "default.yaml").write_text("x: 1", encoding="utf-8")
-    assert health.check_config_file(str(tmp_path)).status is Status.OK
-
-
 def test_out_writable_probes_without_creating(tmp_path):
-    c = health.check_out_writable(str(tmp_path))
+    root = health.check_out_writable(str(tmp_path))      # default: the project folder itself
+    assert root.status is Status.OK and root.detail_key == "detail.out_writable"
+    assert list(tmp_path.iterdir()) == []                # probe file cleaned up
+    c = health.check_out_writable(str(tmp_path), out_root="runs")
     assert c.status is Status.OK and c.detail_key == "detail.out_creatable"
-    assert not (tmp_path / "outputs").exists()      # a scan makes no changes
-    assert str(tmp_path) in c.detail        # reports the resolved absolute path
-    (tmp_path / "outputs").mkdir()
-    assert health.check_out_writable(str(tmp_path)).detail_key == "detail.out_writable"
-    assert list((tmp_path / "outputs").iterdir()) == []   # probe file cleaned up
+    assert not (tmp_path / "runs").exists()              # a scan makes no changes
+    assert str(tmp_path) in c.detail                     # reports the resolved absolute path
 
 
 def test_out_writable_warns_when_path_is_a_file(tmp_path):
-    (tmp_path / "outputs").write_text("x", encoding="utf-8")
-    c = health.check_out_writable(str(tmp_path))
+    (tmp_path / "runs").write_text("x", encoding="utf-8")
+    c = health.check_out_writable(str(tmp_path), out_root="runs")
     assert c.status is Status.WARN and "not a folder" in c.detail
 
 
@@ -508,22 +500,6 @@ def test_disk_headroom_low_and_high(tmp_path):
     low = health.check_disk_headroom(str(tmp_path), usage=(100, 99, 1 * 1024 ** 3))
     high = health.check_disk_headroom(str(tmp_path), usage=(100, 1, 500 * 1024 ** 3))
     assert low.status is Status.WARN and high.status is Status.OK
-
-
-def test_real_dataset_scipy_missing_is_honest(tmp_path):
-    def scan(path):
-        raise RuntimeError("scipy is required to scan .mat datasets")
-    c = health.check_real_dataset(str(tmp_path), scanner=scan)
-    assert c.status is Status.INFO and "could not scan" in c.detail   # not a false "no dataset"
-
-
-def test_real_dataset_states(tmp_path):
-    ok = health.check_real_dataset(str(tmp_path), scanner=lambda p: (2, 0))
-    assert ok.status is Status.OK and "2" in ok.detail
-    unread = health.check_real_dataset(str(tmp_path), scanner=lambda p: (0, 1))
-    assert unread.status is Status.INFO and "unreadable" in unread.detail
-    none = health.check_real_dataset(str(tmp_path), scanner=lambda p: (0, 0))
-    assert none.status is Status.INFO and "synthetic" in none.detail
 
 
 # --- fix planning ---------------------------------------------------------- #
@@ -576,7 +552,7 @@ def test_run_health_only_filter():
 def test_run_health_workspace(tmp_path):
     rep = health.run_health(root=str(tmp_path), only={"workspace"}, prober=ALL_PRESENT)
     names = {c.name for c in rep.checks}
-    assert {"config_file", "out_writable", "disk_headroom", "real_dataset"} <= names
+    assert names == {"out_writable", "disk_headroom"}
 
 
 def test_render_report_is_ascii_and_smoke():

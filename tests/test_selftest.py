@@ -35,8 +35,8 @@ def _rep(*checks):
 
 
 def test_parse_result_ok_fail_none():
-    assert selftest.parse_result("noise\nKLTEST:OK|4.2 TFLOPS\n") == (True, "4.2 TFLOPS")
-    assert selftest.parse_result("KLTEST:FAIL|cuda error") == (False, "cuda error")
+    assert selftest.parse_result("noise\nSRTEST:OK|4.2 TFLOPS\n") == (True, "4.2 TFLOPS")
+    assert selftest.parse_result("SRTEST:FAIL|cuda error") == (False, "cuda error")
     assert selftest.parse_result("crashed with no marker") == (None, "")
 
 

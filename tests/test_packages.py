@@ -193,7 +193,7 @@ def test_valid_conda_spec():
 
 
 def test_valid_env_name():
-    for good in ("myenv", "env-1", "a.b_c", "kinelabel-label"):
+    for good in ("myenv", "env-1", "a.b_c", "label-py312"):
         assert packages.valid_env_name(good), good
     for bad in ("", "base", "root", "BASE", "a b", "-x", "a/b"):
         assert not packages.valid_env_name(bad), bad

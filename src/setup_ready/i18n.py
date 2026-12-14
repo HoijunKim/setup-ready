@@ -363,12 +363,14 @@ STRINGS = {
     "detail.serial_enum_error": {"en": "could not enumerate serial ports: {err}",
                                  "ko": "직렬 포트 열거 실패: {err}"},
     "detail.serial_candidates": {
-        "en": "candidate ports: {ports} (a port is not necessarily the EMG sensor)",
-        "ko": "후보 포트: {ports} (포트가 반드시 EMG 센서는 아님)"},
+        "en": "candidate ports: {ports}",
+        "ko": "후보 포트: {ports}"},
     "detail.serial_none": {"en": "no serial ports found", "ko": "직렬 포트 없음"},
     "detail.serial_no_port": {
-        "en": "pass --port COMx to open-probe (never auto-picked; opening a port may reset an MCU sensor)",
-        "ko": "--port COMx로 열기 검사 (자동 선택 안 함; 포트를 열면 MCU 센서가 리셋될 수 있음)"},
+        "en": ("pass --port COMx to open-probe (never auto-picked; opening a port may reset a "
+               "microcontroller board)"),
+        "ko": ("--port COMx로 열기 검사 (자동 선택 안 함; 포트를 열면 마이크로컨트롤러 보드가 "
+               "리셋될 수 있음)")},
     "detail.serial_probe_error": {"en": "probe error on {port}: {err}",
                                   "ko": "{port} 검사 오류: {err}"},
     "detail.serial_probe_result": {"en": "{port}: {msg}", "ko": "{port}: {msg}"},
@@ -382,9 +384,6 @@ STRINGS = {
                             "ko": "Windows 데스크톱 앱 카메라 접근이 꺼져 있음"},
     "detail.cam_priv_ok": {"en": "Windows camera access: {value}",
                            "ko": "Windows 카메라 접근: {value}"},
-    "detail.config_found": {"en": "found {path}", "ko": "찾음: {path}"},
-    "detail.config_none": {"en": "no {path} (defaults are used; config is optional)",
-                           "ko": "{path} 없음 (기본값 사용; 설정은 선택 사항)"},
     "detail.no_python_found": {"en": "no Python 3.10+ found on this machine",
                                "ko": "이 컴퓨터에서 Python 3.10 이상을 찾지 못함"},
     "detail.out_writable": {"en": "writable: {path}", "ko": "쓰기 가능: {path}"},
@@ -395,26 +394,11 @@ STRINGS = {
     "detail.disk_error": {"en": "could not read free disk: {err}",
                           "ko": "여유 디스크를 읽지 못함: {err}"},
     "detail.disk_free": {"en": "{gb} GB free on {probe}", "ko": "{probe}에 {gb} GB 여유"},
-    "detail.dataset_scan_error": {"en": "could not scan {path}: {err}",
-                                  "ko": "{path} 스캔 실패: {err}"},
-    "detail.dataset_found": {"en": "{n} Ninapro .mat file(s) with 'emg' under {path}",
-                             "ko": "{n}개 Ninapro .mat 파일('emg' 포함) 위치 {path}"},
-    "detail.dataset_found_unreadable": {
-        "en": "{n} Ninapro .mat file(s) with 'emg' under {path}; {u} unreadable (v7.3/HDF5 needs h5py)",
-        "ko": "{n}개 Ninapro .mat('emg' 포함) 위치 {path}; {u}개 읽기 불가 (v7.3/HDF5은 h5py 필요)"},
-    "detail.dataset_none": {
-        "en": "no loadable Ninapro .mat under data_root - real-data experiments unavailable, synthetic only",
-        "ko": "data_root에 로드 가능한 Ninapro .mat 없음 - 실데이터 실험 불가, 합성만"},
-    "detail.dataset_none_unreadable": {
-        "en": ("{u} .mat present but unreadable (v7.3/HDF5 needs h5py); no loadable Ninapro .mat under "
-               "data_root - real-data experiments unavailable, synthetic only"),
-        "ko": ("{u}개 .mat 있으나 읽기 불가 (v7.3/HDF5은 h5py 필요); data_root에 로드 가능한 Ninapro .mat "
-               "없음 - 실데이터 실험 불가, 합성만")},
 
     # Health-check hint strings (the muted guidance under each row). Same additive i18n contract as
     # detail.*: the English hint stays authoritative for the CLI; the GUI renders these by hint_key.
-    "hint.need_python": {"en": "{project} needs Python >= {ver}",
-                         "ko": "{project}은(는) Python {ver} 이상이 필요합니다"},
+    "hint.need_python": {"en": "Python >= {ver} is required",
+                         "ko": "Python {ver} 이상이 필요합니다"},
     "hint.wheels": {
         "en": "use Python {ceiling} for the {stack} stack (pip cannot resolve {dist} on {py})",
         "ko": "{stack} 스택은 Python {ceiling}을(를) 쓰세요 (pip이 {py}에서 {dist}을(를) 해결할 수 없음)"},
@@ -459,9 +443,8 @@ STRINGS = {
                          "ko": "{port} 이(가) 다른 프로그램에 점유됨 - 닫고 다시 시도하세요"},
     "hint.serial_absent": {"en": "no such port {port}", "ko": "그런 포트 없음: {port}"},
     "hint.serial_silent": {
-        "en": ("{port} opens but no valid samples - check --baud/--channels/--sep and that the sensor is "
-               "powered"),
-        "ko": "{port} 은(는) 열리지만 유효 샘플 없음 - --baud/--channels/--sep 와 센서 전원을 확인하세요"},
+        "en": "{port} opens but sends no data - check the baud rate and that the device is powered",
+        "ko": "{port} 은(는) 열리지만 데이터가 없음 - 보드레이트와 장치 전원을 확인하세요"},
     "hint.vw_cannot_encode": {
         "en": ("this opencv build cannot encode mp4v - a recorded video.mp4 would be empty; reinstall "
                "opencv-python (not headless)"),
@@ -470,8 +453,8 @@ STRINGS = {
     "hint.cam_settings": {
         "en": "Settings > Privacy & security > Camera > 'Let desktop apps access your camera' -> On",
         "ko": "설정 > 개인정보 및 보안 > 카메라 > '데스크톱 앱이 카메라에 접근하도록 허용' -> 켬"},
-    "hint.choose_writable": {"en": "choose a writable --record/out directory",
-                             "ko": "쓰기 가능한 --record/out 디렉토리를 선택하세요"},
+    "hint.choose_writable": {"en": "run from a project folder you can write to",
+                             "ko": "쓰기 권한이 있는 프로젝트 폴더에서 실행하세요"},
     "hint.free_space": {
         "en": "free up space - a webcam session buffers frames in RAM then writes an mp4",
         "ko": "공간을 확보하세요 - 웹캠 세션은 프레임을 RAM에 버퍼링한 뒤 mp4 로 씁니다"},

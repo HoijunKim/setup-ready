@@ -1,4 +1,4 @@
-"""Full-system health check for kinelabel (the ``doctor``'s default action).
+"""Full-system health check for a Python ML workstation (the ``doctor``'s default action).
 
 Answers one question: *can this machine record a session, auto-label it, and train a
 model right now - and if not, what is wrong and how do I fix it?*
@@ -6,7 +6,7 @@ model right now - and if not, what is wrong and how do I fix it?*
 The torch/CUDA provisioning lives in :mod:`setup_ready.doctor`; this module owns every
 other check and the report model. It is intentionally near-stdlib (only the checked
 libraries are imported, lazily and guarded) so the doctor runs in a bare environment
-*before* the pipeline's dependencies are installed.
+*before* the project's dependencies are installed.
 
 Design notes (from an adversarial review that ran on the real dev box):
 
@@ -39,7 +39,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import project, winproc
+from . import winproc
 
 # --------------------------------------------------------------------------- #
 # Result model.                                                               #
@@ -162,28 +162,29 @@ def safe_print(text: str, stream=None) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Feature -> dependency table (only what src/ actually imports).              #
+# Feature -> dependency table (what each use case needs).                    #
 # --------------------------------------------------------------------------- #
 
 @dataclass(frozen=True)
 class Feature:
     name: str
     dists: tuple[tuple[str, str], ...]   # (distribution name, import name)
-    extra: str | None                    # pyproject extra ('acq', 'label', ...)
     required: bool = False               # a missing required dep is FAIL, else WARN
 
 
 FEATURES: tuple[Feature, ...] = (
-    Feature("core", (("numpy", "numpy"), ("scipy", "scipy")), extra=None, required=True),
-    Feature("acquire",
-            (("opencv-python", "cv2"), ("pyserial", "serial"), ("matplotlib", "matplotlib")),
-            extra="acq"),
-    Feature("label", (("mediapipe", "mediapipe"), ("opencv-python", "cv2")), extra="label"),
-    Feature("train", (("torch", "torch"),), extra="torch"),
-    Feature("ui", (("streamlit", "streamlit"),), extra="ui"),
+    Feature("core", (("numpy", "numpy"), ("scipy", "scipy")), required=True),
+    Feature("acquire", (("opencv-python", "cv2"), ("pyserial", "serial"))),
+    Feature("label", (("mediapipe", "mediapipe"), ("opencv-python", "cv2"))),
+    Feature("train", (("torch", "torch"),)),
 )
 
 MIN_PYTHON = (3, 10)
+
+# The dedicated Python 3.12 labeling environment (mediapipe publishes no newer wheel). The
+# doctor's conda/venv remedies create it under these names; check_autolabel_env looks for them.
+AUTOLABEL_CONDA_ENV = "label-py312"
+AUTOLABEL_VENV_DIR = ".venv-label"
 
 
 # Highest CPython (major, minor) each heavy dep publishes a wheel for. Heuristic, kept
@@ -270,14 +271,11 @@ def check_dependencies(prober=probe_dep) -> list[Check]:
             hint = None
             fix_dists: tuple[str, ...] = ()
             if not ok:
-                # fix_dists is independent of whether an extra exists: a missing required
-                # core dep (numpy/scipy, extra=None) must still be installable by --fix.
                 fix_dists = (dist,)
-                hint = (project.extra_install_hint(feat.extra) if feat.extra
-                        else f"pip install {dist}")
+                hint = f"pip install {dist}"
             checks.append(Check(
                 name=f"dep:{feat.name}:{dist}", category="dependencies", status=status,
-                detail=detail, hint=hint, feature=feat.name, extra=feat.extra,
+                detail=detail, hint=hint, feature=feat.name,
                 fix_dists=fix_dists, detail_key=dkey, detail_args=dargs))
     return checks
 
@@ -302,11 +300,11 @@ def check_python_version(version_info=None) -> Check:
         name="python_version", category="system",
         status=Status.OK if ok else Status.FAIL,
         detail=f"Python {v[0]}.{v[1]}.{v[2]}",
-        hint=None if ok else f"{project.NAME} needs Python >= {MIN_PYTHON[0]}.{MIN_PYTHON[1]}",
+        hint=None if ok else f"Python >= {MIN_PYTHON[0]}.{MIN_PYTHON[1]} is required",
         detail_key="detail.python_version",
         detail_args={"ver": f"{v[0]}.{v[1]}.{v[2]}"},
         hint_key=None if ok else "hint.need_python",
-        hint_args={"ver": f"{MIN_PYTHON[0]}.{MIN_PYTHON[1]}", "project": project.NAME})
+        hint_args={"ver": f"{MIN_PYTHON[0]}.{MIN_PYTHON[1]}"})
 
 
 def check_interpreter_wheels(py=None, prober=probe_dep, ceilings=WHEEL_PY_CEILING) -> list[Check]:
@@ -410,8 +408,8 @@ def _autolabel_candidates(root, conda_exe, env_name, venv_dir, environ):
     return uniq
 
 
-def check_autolabel_env(root=None, conda_exe=None, env_name=project.AUTOLABEL_CONDA_ENV,
-                        venv_dir=project.AUTOLABEL_VENV_DIR, prober=None, isfile=None,
+def check_autolabel_env(root=None, conda_exe=None, env_name=AUTOLABEL_CONDA_ENV,
+                        venv_dir=AUTOLABEL_VENV_DIR, prober=None, isfile=None,
                         environ=None) -> Check | None:
     """Detect a dedicated 3.12 autolabel environment (created by the doctor's conda/venv remedy)
     and report whether it is ready. This is what makes a successful 'create env' visible: the
@@ -474,24 +472,24 @@ def _probe_onnx_providers(python_exe):
         "try:\n"
         "    import onnxruntime as ort\n"
         "except ModuleNotFoundError as e:\n"
-        "    print('KLORT_MISSING' if e.name == 'onnxruntime' else "
-        "'KLORT_ERR:ModuleNotFoundError: ' + str(e))\n"
+        "    print('SRORT_MISSING' if e.name == 'onnxruntime' else "
+        "'SRORT_ERR:ModuleNotFoundError: ' + str(e))\n"
         "except Exception as e:\n"
-        "    print('KLORT_ERR:' + type(e).__name__ + ': ' + str(e))\n"
+        "    print('SRORT_ERR:' + type(e).__name__ + ': ' + str(e))\n"
         "else:\n"
-        "    print('KLORT_OK:' + ','.join(ort.get_available_providers()))\n")
+        "    print('SRORT_OK:' + ','.join(ort.get_available_providers()))\n")
     try:
         out = subprocess.run(winproc.python_c(python_exe, script), capture_output=True, text=True, timeout=30,
                              **winproc.no_window_kwargs())
     except Exception as e:
         return ("unknown", f"{type(e).__name__}: {e}")
     for line in out.stdout.splitlines():
-        if line.startswith("KLORT_MISSING"):
+        if line.startswith("SRORT_MISSING"):
             return ("missing", None)
-        if line.startswith("KLORT_ERR:"):
-            return ("broken", line[len("KLORT_ERR:"):])
-        if line.startswith("KLORT_OK:"):
-            return ("ok", [p for p in line[len("KLORT_OK:"):].split(",") if p])
+        if line.startswith("SRORT_ERR:"):
+            return ("broken", line[len("SRORT_ERR:"):])
+        if line.startswith("SRORT_OK:"):
+            return ("ok", [p for p in line[len("SRORT_OK:"):].split(",") if p])
     return ("unknown", "the onnxruntime probe printed no result")
 
 
@@ -651,7 +649,7 @@ def check_webcam(active=False, camera=0, prober=probe_dep, opener=None) -> Check
     info = prober("opencv-python", "cv2")
     if not info.present:
         return Check("webcam", "devices", Status.WARN, "opencv not installed",
-                     hint=project.extra_install_hint("acq"), extra="acq",
+                     hint="pip install opencv-python",
                      fix_dists=("opencv-python",), detail_key="detail.opencv_absent")
     if not active:
         return Check("webcam", "devices", Status.INFO,
@@ -705,13 +703,13 @@ def _open_webcam(index):  # pragma: no cover - real hardware path
             pass
 
 
-def check_serial(active=False, port=None, baud=115200, channels=8,
+def check_serial(active=False, port=None, baud=115200,
                  prober=probe_dep, lister=None, opener=None) -> list[Check]:
     info = prober("pyserial", "serial")
     if not (info.present and info.feature_ok):
         return [Check("serial", "devices", Status.WARN,
                       "pyserial not installed - cannot enumerate ports",
-                      hint=project.extra_install_hint("acq"), extra="acq",
+                      hint="pip install pyserial",
                       fix_dists=("pyserial",), detail_key="detail.serial_absent")]
     checks: list[Check] = []
     list_ports = lister or _list_serial_ports
@@ -725,8 +723,7 @@ def check_serial(active=False, port=None, baud=115200, channels=8,
         ports, enumerated = [], False
     if ports:
         checks.append(Check("serial_ports", "devices", Status.INFO,
-                            "candidate ports: " + "; ".join(ports)
-                            + " (a port is not necessarily the EMG sensor)",
+                            "candidate ports: " + "; ".join(ports),
                             detail_key="detail.serial_candidates",
                             detail_args={"ports": "; ".join(ports)}))
     elif enumerated:
@@ -738,12 +735,12 @@ def check_serial(active=False, port=None, baud=115200, channels=8,
     if not port:
         checks.append(Check("serial_probe", "devices", Status.WARN,
                             "pass --port COMx to open-probe (never auto-picked; "
-                            "opening a port may reset an MCU sensor)",
+                            "opening a port may reset a microcontroller board)",
                             detail_key="detail.serial_no_port"))
         return checks
     open_port = opener or _open_serial
     try:
-        kind, msg = open_port(port, baud, channels)
+        kind, msg = open_port(port, baud)
     except Exception as e:
         checks.append(Check("serial_probe", "devices", Status.WARN,
                             f"probe error on {port}: {e}",
@@ -753,8 +750,8 @@ def check_serial(active=False, port=None, baud=115200, channels=8,
     status = Status.OK if kind == "ok" else Status.WARN
     hint = {"busy": f"{port} is held by another program - close it and retry",
             "absent": f"no such port {port}",
-            "silent": f"{port} opens but no valid samples - check --baud/--channels/--sep "
-                      "and that the sensor is powered"}.get(kind)
+            "silent": f"{port} opens but sends no data - check the baud rate and that the "
+                      "device is powered"}.get(kind)
     hint_key = {"busy": "hint.serial_busy", "absent": "hint.serial_absent",
                 "silent": "hint.serial_silent"}.get(kind)
     checks.append(Check("serial_probe", "devices", status, f"{port}: {msg}", hint=hint,
@@ -777,7 +774,7 @@ def _list_serial_ports():  # pragma: no cover - depends on host
     return out
 
 
-def _open_serial(port, baud, channels):  # pragma: no cover - real hardware path
+def _open_serial(port, baud):  # pragma: no cover - real hardware path
     import time
 
     import serial
@@ -790,23 +787,21 @@ def _open_serial(port, baud, channels):  # pragma: no cover - real hardware path
         return ("absent", str(e))
     try:
         deadline = time.perf_counter() + 0.5
-        parsed = 0
+        lines = 0
         while time.perf_counter() < deadline:
-            if ser.in_waiting:
-                raw = ser.readline().decode("ascii", "ignore").strip()
-                if raw and len(raw.split()) == channels:
-                    parsed += 1
+            if ser.in_waiting and ser.readline().decode("ascii", "ignore").strip():
+                lines += 1
             time.sleep(0.005)
-        if parsed:
-            return ("ok", f"streaming ~{parsed} valid samples in 0.5s")
-        return ("silent", "opened but 0 valid samples")
+        if lines:
+            return ("ok", f"streaming ~{lines} lines in 0.5s")
+        return ("silent", "opened but no data in 0.5s")
     finally:
         ser.close()
 
 
 def check_videowriter(prober=probe_dep, writer=None) -> Check:
-    """Hardware-free: confirm the opencv build can actually encode the mp4v video.mp4
-    that acquire writes. A minimal/headless build opens the writer, silently no-ops
+    """Hardware-free: confirm the opencv build can actually encode the mp4v video a
+    recording writes. A minimal/headless build opens the writer, silently no-ops
     write(), and leaves a 0-byte file - so a green camera probe alone is misleading."""
     info = prober("opencv-python", "cv2")
     if not info.present:
@@ -890,19 +885,10 @@ def _read_camera_consent():  # pragma: no cover - Windows registry
 # Workspace checks.                                                           #
 # --------------------------------------------------------------------------- #
 
-def check_config_file(root=".") -> Check:
-    p = Path(root) / project.CONFIG_FILE
-    if p.exists():
-        return Check("config_file", "workspace", Status.OK, f"found {p}",
-                     detail_key="detail.config_found", detail_args={"path": str(p)})
-    return Check("config_file", "workspace", Status.INFO,
-                 f"no {p} (defaults are used; config is optional)",
-                 detail_key="detail.config_none", detail_args={"path": str(p)})
-
-
-def check_out_writable(root=".", out_root=project.OUTPUT_DIR) -> Check:
-    """Can the output folder be written? A folder that does not exist yet is judged by its nearest
-    existing ancestor, so the scan itself never creates it (a health check makes no changes)."""
+def check_out_writable(root=".", out_root=".") -> Check:
+    """Can the workspace (by default the project folder itself) be written? A folder that does not
+    exist yet is judged by its nearest existing ancestor, so the scan itself never creates it (a
+    health check makes no changes)."""
     path = Path(out_root)
     if not path.is_absolute():
         path = (Path(root) / out_root).resolve()
@@ -917,7 +903,7 @@ def check_out_writable(root=".", out_root=project.OUTPUT_DIR) -> Check:
     except Exception as e:
         return Check("out_writable", "workspace", Status.WARN,
                      f"cannot write to {path}: {e}",
-                     hint="choose a writable --record/out directory",
+                     hint="run from a project folder you can write to",
                      detail_key="detail.out_not_writable",
                      detail_args={"path": str(path), "err": str(e)},
                      hint_key="hint.choose_writable")
@@ -929,7 +915,7 @@ def check_out_writable(root=".", out_root=project.OUTPUT_DIR) -> Check:
                  detail_key="detail.out_creatable", detail_args={"path": str(path)})
 
 
-def check_disk_headroom(root=".", out_root=project.OUTPUT_DIR, min_gb=LOW_DISK_GB, usage=None) -> Check:
+def check_disk_headroom(root=".", out_root=".", min_gb=LOW_DISK_GB, usage=None) -> Check:
     path = Path(out_root)
     if not path.is_absolute():
         path = (Path(root) / out_root).resolve()
@@ -951,68 +937,16 @@ def check_disk_headroom(root=".", out_root=project.OUTPUT_DIR, min_gb=LOW_DISK_G
                  hint_key="hint.free_space" if status is Status.WARN else None)
 
 
-def check_real_dataset(root=".", data_root="data", scanner=None) -> Check:
-    path = Path(data_root)
-    if not path.is_absolute():
-        path = (Path(root) / data_root).resolve()
-    scan = scanner or _scan_ninapro
-    try:
-        loadable, unreadable = scan(path)
-    except Exception as e:
-        return Check("real_dataset", "workspace", Status.INFO,
-                     f"could not scan {path}: {e}",
-                     detail_key="detail.dataset_scan_error",
-                     detail_args={"path": str(path), "err": str(e)})
-    if loadable:
-        detail = f"{loadable} Ninapro .mat file(s) with 'emg' under {path}"
-        if unreadable:
-            detail += f"; {unreadable} unreadable (v7.3/HDF5 needs h5py)"
-            dkey = "detail.dataset_found_unreadable"
-            dargs = {"n": loadable, "path": str(path), "u": unreadable}
-        else:
-            dkey = "detail.dataset_found"
-            dargs = {"n": loadable, "path": str(path)}
-        return Check("real_dataset", "workspace", Status.OK, detail,
-                     detail_key=dkey, detail_args=dargs)
-    msg = "no loadable Ninapro .mat under data_root - real-data experiments unavailable, " \
-          "synthetic only"
-    if unreadable:
-        msg = f"{unreadable} .mat present but unreadable (v7.3/HDF5 needs h5py); " + msg
-        return Check("real_dataset", "workspace", Status.INFO, msg,
-                     detail_key="detail.dataset_none_unreadable", detail_args={"u": unreadable})
-    return Check("real_dataset", "workspace", Status.INFO, msg,
-                 detail_key="detail.dataset_none")
-
-
-def _scan_ninapro(path: Path):  # pragma: no cover - filesystem + scipy
-    if not path.exists():
-        return 0, 0
-    try:
-        from scipy.io import whosmat
-    except Exception as e:
-        # do not masquerade "scipy absent" (e.g. in the standalone binary) as "no dataset"
-        raise RuntimeError("scipy is required to scan .mat datasets") from e
-    loadable = unreadable = 0
-    for mat in path.rglob("*.mat"):
-        try:
-            names = [n for (n, _shape, _cls) in whosmat(str(mat))]
-            if "emg" in names:
-                loadable += 1
-        except Exception:
-            unreadable += 1
-    return loadable, unreadable
-
-
 # --------------------------------------------------------------------------- #
 # Orchestration.                                                              #
 # --------------------------------------------------------------------------- #
 
 def find_project_root(start=".") -> str:
-    """Nearest ancestor holding pyproject.toml / configs/default.yaml, so workspace
-    checks resolve to the project - not wherever the console script was invoked."""
+    """Nearest ancestor holding a pyproject.toml, so workspace checks resolve to the project -
+    not wherever the console script was invoked."""
     p = Path(start).resolve()
     for cand in (p, *p.parents):
-        if (cand / "pyproject.toml").exists() or (cand / project.CONFIG_FILE).exists():
+        if (cand / "pyproject.toml").exists():
             return str(cand)
     return str(p)
 
@@ -1068,10 +1002,8 @@ def run_health(root=None, active_probe=False, camera=0, port=None,
         if priv is not None:
             report.add(priv)
     if want("workspace"):
-        report.add(check_config_file(root))
         report.add(check_out_writable(root))
         report.add(check_disk_headroom(root))
-        report.add(check_real_dataset(root))
     _demote_handled_mediapipe(report)
     return report
 

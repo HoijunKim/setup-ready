@@ -20,7 +20,7 @@ def _report():
     r.add(Check("python_version", "system", Status.OK, "Python 3.13"))
     r.add(Check("dep:core:numpy", "dependencies", Status.OK, "numpy 2.5", feature="core"))
     r.add(Check("dep:acquire:pyserial", "dependencies", Status.WARN,
-                "pyserial not installed", feature="acquire", extra="acq",
+                "pyserial not installed", feature="acquire",
                 fix_dists=("pyserial",)))
     r.add(Check("webcam", "devices", Status.INFO, "opencv available"))
     return r
@@ -71,7 +71,7 @@ def test_conda_remedy_includes_pip_and_uses_python_m_pip():
     assert rc == [0]
     create, install = cmds[0], cmds[1]
     assert create[0] == exe and create[1] == "create" and "python=3.12" in create and "pip" in create
-    assert install[:5] == [exe, "run", "--no-capture-output", "-n", "kinelabel-label"]
+    assert install[:5] == [exe, "run", "--no-capture-output", "-n", "label-py312"]
     assert install[5:8] == ["python", "-m", "pip"]        # the new env's own pip, streamed live
 
 
@@ -92,7 +92,7 @@ def test_conda_remedy_micromamba_omits_no_capture_output():
     assert rc == [0]
     install = cmds[1]
     assert install[0] == exe and install[1] == "run" and "--no-capture-output" not in install
-    assert install[2:4] == ["-n", "kinelabel-label"] and install[4:7] == ["python", "-m", "pip"]
+    assert install[2:4] == ["-n", "label-py312"] and install[4:7] == ["python", "-m", "pip"]
 
 
 def test_conda_remedy_is_idempotent_when_env_exists():
@@ -145,8 +145,8 @@ def test_test_worker_parses_pass_fail_unknown():
         return runner
 
     for lines, rc, expect in [
-        (["prep", "KLTEST:OK|4.2 TFLOPS"], 0, (True, "4.2 TFLOPS")),
-        (["KLTEST:FAIL|cuda err"], 0, (False, "cuda err")),
+        (["prep", "SRTEST:OK|4.2 TFLOPS"], 0, (True, "4.2 TFLOPS")),
+        (["SRTEST:FAIL|cuda err"], 0, (False, "cuda err")),
         (["crashed"], 1, (None, "")),
     ]:
         w = doctor_gui.TestWorker(SelfTest("gpu", "test.gpu", ["py", "-c", "x"]),

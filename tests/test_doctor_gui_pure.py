@@ -18,7 +18,7 @@ def _report():
     r.add(Check("python_version", "system", Status.OK, "Python 3.13"))
     r.add(Check("dep:core:numpy", "dependencies", Status.OK, "numpy 2.5", feature="core"))
     r.add(Check("dep:acquire:pyserial", "dependencies", Status.WARN,
-                "pyserial not installed", feature="acquire", extra="acq",
+                "pyserial not installed", feature="acquire",
                 fix_dists=("pyserial",)))
     r.add(Check("webcam", "devices", Status.INFO, "opencv available"))
     return r

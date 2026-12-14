@@ -15,7 +15,7 @@ import platform
 import sys
 from dataclasses import dataclass, field
 
-from . import health, packages, project
+from . import health, packages
 from .envtype import EnvInfo, detect_environment, find_conda
 from .health import Status
 
@@ -35,10 +35,10 @@ INSTANT_KINDS = frozenset({OPEN_URL, OPEN_SETTINGS, COPY})
 
 PYTHON_VERSIONS = ("3.13", "3.12", "3.11", "3.10")   # user-choosable base-Python install versions
 
-# The autolabel stack a fresh 3.12 env should carry (acquire + mediapipe autolabel).
+# The labeling stack a fresh 3.12 env should carry (camera capture + mediapipe pose labeling).
 LABEL_STACK = ("mediapipe", "opencv-python", "numpy")
-LABEL_VENV_DIR = project.AUTOLABEL_VENV_DIR
-LABEL_CONDA_ENV = project.AUTOLABEL_CONDA_ENV
+LABEL_VENV_DIR = health.AUTOLABEL_VENV_DIR
+LABEL_CONDA_ENV = health.AUTOLABEL_CONDA_ENV
 LABEL_PYTHON = "3.12"
 
 _UNSET = object()   # distinguishes "auto-detect conda" from an explicit "no conda" (None)

@@ -2,9 +2,8 @@
 
 The engine scans everything once (cheap); a Profile is a lens that narrows the DISPLAYED checks and
 the OFFERED self-tests to one use case - so the doctor serves general ML setup (AI / inference,
-model training, data labeling, data acquisition), not just the kinelabel-label pipeline. Pure and
-display-free: the GUI turns PROFILES into a top-bar picker and filters rows/tests through
-``shows()`` / ``test_ids()``.
+model training, data labeling, data acquisition). Pure and display-free: the GUI turns PROFILES
+into a top-bar picker and filters rows/tests through ``shows()`` / ``test_ids()``.
 
 A check is shown under a profile when its CATEGORY is in the profile's categories AND - for a
 per-feature dependency check - its FEATURE is one the profile cares about. Non-dependency checks

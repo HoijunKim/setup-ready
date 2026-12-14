@@ -2,7 +2,7 @@
 report pass/fail + metrics, rather than only checking that a package is present.
 
 Each test is a small ``python -c`` script that prints a single marker line
-``KLTEST:OK|<detail>`` or ``KLTEST:FAIL|<detail>``; :func:`parse_result` extracts it. The
+``SRTEST:OK|<detail>`` or ``SRTEST:FAIL|<detail>``; :func:`parse_result` extracts it. The
 builders and :func:`available_tests` are pure (no subprocess here) so they are unit-testable;
 the GUI runs the ``argv`` off the UI thread and parses the marker.
 """
@@ -11,11 +11,11 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 
-from . import project, winproc
+from . import winproc
 from .health import Check, Status
 
-OK_MARKER = "KLTEST:OK|"
-FAIL_MARKER = "KLTEST:FAIL|"
+OK_MARKER = "SRTEST:OK|"
+FAIL_MARKER = "SRTEST:FAIL|"
 
 # ONNX Runtime execution providers that are NOT a local GPU/NPU accelerator.
 NON_ACCEL_EPS = ("CPUExecutionProvider", "AzureExecutionProvider")
@@ -41,7 +41,7 @@ import sys, time
 try:
     import torch
     if not torch.cuda.is_available():
-        print("KLTEST:FAIL|torch is installed but CUDA is not available"); sys.exit(0)
+        print("SRTEST:FAIL|torch is installed but CUDA is not available"); sys.exit(0)
     dev = torch.device("cuda"); n = 4096
     a = torch.randn(n, n, device=dev); b = torch.randn(n, n, device=dev)
     torch.matmul(a, b); torch.cuda.synchronize()          # warm up
@@ -51,10 +51,10 @@ try:
     torch.cuda.synchronize()
     dt = (time.perf_counter() - t0) / iters
     tflops = (2.0 * n ** 3) / dt / 1e12
-    print("KLTEST:OK|%s: %.1f TFLOPS, %.1f ms/iter (%dx%d fp32 matmul x%d)"
+    print("SRTEST:OK|%s: %.1f TFLOPS, %.1f ms/iter (%dx%d fp32 matmul x%d)"
           % (torch.cuda.get_device_name(0), tflops, dt * 1e3, n, n, iters))
 except Exception as e:
-    print("KLTEST:FAIL|%s: %s" % (type(e).__name__, e))
+    print("SRTEST:FAIL|%s: %s" % (type(e).__name__, e))
 '''
 
 CPU_SCRIPT = r'''
@@ -69,9 +69,9 @@ try:
         t = torch.randn(512, 512); float((t @ t).sum()); extra = " ; torch CPU ok"
     except Exception:
         pass
-    print("KLTEST:OK|numpy %s: %dx%d matmul %.0f ms%s" % (np.__version__, n, n, dt * 1e3, extra))
+    print("SRTEST:OK|numpy %s: %dx%d matmul %.0f ms%s" % (np.__version__, n, n, dt * 1e3, extra))
 except Exception as e:
-    print("KLTEST:FAIL|%s: %s" % (type(e).__name__, e))
+    print("SRTEST:FAIL|%s: %s" % (type(e).__name__, e))
 '''
 
 CAMERA_SCRIPT = r'''
@@ -80,7 +80,7 @@ try:
     import cv2
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
-        print("KLTEST:FAIL|could not open camera 0"); sys.exit(0)
+        print("SRTEST:FAIL|could not open camera 0"); sys.exit(0)
     got = 0; t0 = time.perf_counter()
     for _ in range(30):
         ok, frame = cap.read()
@@ -90,17 +90,19 @@ try:
     w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)); h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     cap.release()
     if got == 0:
-        print("KLTEST:FAIL|camera opened but returned no frames")
+        print("SRTEST:FAIL|camera opened but returned no frames")
     else:
-        print("KLTEST:OK|captured %d/30 frames at %dx%d (~%.1f fps)"
+        print("SRTEST:OK|captured %d/30 frames at %dx%d (~%.1f fps)"
               % (got, w, h, got / dt if dt else 0.0))
 except Exception as e:
-    print("KLTEST:FAIL|%s: %s" % (type(e).__name__, e))
+    print("SRTEST:FAIL|%s: %s" % (type(e).__name__, e))
 '''
 
-# Mirrors the project's ACTUAL autolabel pipeline (video.extract_pose_mediapipe uses the MediaPipe
-# Tasks PoseLandmarker), so a PASS means the pose front-end this project runs actually works in
-# that env. The .task model is fetched to project.MODEL_CACHE_DIR once (same as the pipeline).
+# Runs a MediaPipe Tasks PoseLandmarker on one frame, so a PASS means pose labeling actually works
+# in that env (not just that mediapipe imports). The .task model is fetched once into
+# MODEL_CACHE_DIR.
+MODEL_CACHE_DIR = "~/.cache/setup-ready"
+
 AUTOLABEL_SCRIPT = r'''
 import sys, os, time
 try:
@@ -108,7 +110,7 @@ try:
     from mediapipe.tasks import python as mp_python
     from mediapipe.tasks.python import vision
 except Exception as e:
-    print("KLTEST:FAIL|mediapipe Tasks API not available: %s" % e); sys.exit(0)
+    print("SRTEST:FAIL|mediapipe Tasks API not available: %s" % e); sys.exit(0)
 URL = ("https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/"
        "float16/latest/pose_landmarker_lite.task")
 cache = os.path.expanduser(__MODEL_CACHE_DIR__)
@@ -119,7 +121,7 @@ if not (os.path.isfile(model) and os.path.getsize(model) > 0):
         os.makedirs(cache, exist_ok=True)
         urllib.request.urlretrieve(URL, model + ".part"); os.replace(model + ".part", model)
     except Exception as e:
-        print("KLTEST:FAIL|could not fetch the pose model (offline?): %s" % e); sys.exit(0)
+        print("SRTEST:FAIL|could not fetch the pose model (offline?): %s" % e); sys.exit(0)
 try:
     ver = getattr(mp, "__version__", "?")
     opts = vision.PoseLandmarkerOptions(
@@ -131,11 +133,11 @@ try:
     t0 = time.perf_counter(); res = lm.detect(img); dt = time.perf_counter() - t0
     lm.close()
     n = len(res.pose_landmarks) if getattr(res, "pose_landmarks", None) else 0
-    print("KLTEST:OK|mediapipe %s Tasks PoseLandmarker ran on a 256x256 frame in %.0f ms "
+    print("SRTEST:OK|mediapipe %s Tasks PoseLandmarker ran on a 256x256 frame in %.0f ms "
           "(poses in random noise: %d)" % (ver, dt * 1e3, n))
 except Exception as e:
-    print("KLTEST:FAIL|%s: %s" % (type(e).__name__, e))
-'''.replace("__MODEL_CACHE_DIR__", repr(project.MODEL_CACHE_DIR))
+    print("SRTEST:FAIL|%s: %s" % (type(e).__name__, e))
+'''.replace("__MODEL_CACHE_DIR__", repr(MODEL_CACHE_DIR))
 
 
 # Enumerate ONNX Runtime execution providers and actually RUN a matmul on each GPU/NPU one, so
@@ -147,13 +149,13 @@ NON_ACCEL = ("CPUExecutionProvider", "AzureExecutionProvider")
 try:
     import onnxruntime as ort
 except ImportError:
-    print("KLTEST:FAIL|onnxruntime not installed - click 'Install ONNX Runtime (GPU/NPU)' in the "
+    print("SRTEST:FAIL|onnxruntime not installed - click 'Install ONNX Runtime (GPU/NPU)' in the "
           "GPU/Torch checks above (installs onnxruntime-directml), then re-run"); sys.exit(0)
 try:
     import numpy as np
     accel = [p for p in ort.get_available_providers() if p not in NON_ACCEL]
     if not accel:
-        print("KLTEST:FAIL|onnxruntime has no GPU/NPU execution provider (CPU only) - install "
+        print("SRTEST:FAIL|onnxruntime has no GPU/NPU execution provider (CPU only) - install "
               "onnxruntime-directml / -openvino / -qnn for your accelerator"); sys.exit(0)
     model = base64.b64decode("__MODEL_B64__")
     a = np.random.rand(256, 256).astype("float32"); b = np.random.rand(256, 256).astype("float32")
@@ -174,9 +176,9 @@ try:
                 parts.append("%s fell back to %s" % (short, used.replace("ExecutionProvider", "")))
         except Exception as e:
             parts.append("%s FAIL(%s)" % (short, type(e).__name__))
-    print("KLTEST:%s|%s" % ("OK" if good else "FAIL", " ; ".join(parts)))
+    print("SRTEST:%s|%s" % ("OK" if good else "FAIL", " ; ".join(parts)))
 except Exception as e:
-    print("KLTEST:FAIL|%s: %s" % (type(e).__name__, e))
+    print("SRTEST:FAIL|%s: %s" % (type(e).__name__, e))
 '''.replace("__MODEL_B64__", ONNX_MATMUL_B64)
 
 
@@ -203,7 +205,7 @@ def accelerator_test(python_exe):
 
 
 def parse_result(text):
-    """(ok, detail): ok is True/False from the KLTEST marker, or None if no marker was printed
+    """(ok, detail): ok is True/False from the SRTEST marker, or None if no marker was printed
     (the script crashed before reporting - treated as an unknown/failed run by the caller)."""
     for line in text.splitlines():
         line = line.strip()
