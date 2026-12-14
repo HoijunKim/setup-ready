@@ -103,3 +103,29 @@ def test_pyproject_with_unlisted_dependencies_is_an_error_not_a_green(tmp_path):
         reqmod.load(str(f))
     f.write_text('[project]\nname = "x"\n', encoding="utf-8")      # genuinely no dependencies
     assert reqmod.load(str(f)).requirements == ()
+
+
+def test_files_with_their_own_index_or_hashes_install_only_as_a_whole(tmp_path):
+    cases = {"--index-url https://pkgs.example.invalid/simple\nacme-utils\n": True,
+             "-ihttps://pkgs.example.invalid/simple\nacme-utils\n": True,
+             "--extra-index-url=https://x.invalid\nacme-utils\n": True,
+             "--find-links ./wheels\nacme-utils\n": True,
+             "acme-utils==1.0 --hash=sha256:abc\n": True,
+             "--require-hashes\nacme-utils==1.0\n": True,
+             "--pre\nacme-utils\n": False}
+    for i, (text, whole) in enumerate(cases.items()):
+        f = tmp_path / f"r{i}.txt"
+        f.write_text(text, encoding="utf-8")
+        loaded = reqmod.load(str(f))
+        assert loaded.whole_file_only is whole, text
+        assert _names(loaded) == ["acme-utils"], text
+    (tmp_path / "base.txt").write_text("-i https://x.invalid\n", encoding="utf-8")
+    (tmp_path / "top.txt").write_text("-r base.txt\nacme-utils\n", encoding="utf-8")
+    assert reqmod.load(str(tmp_path / "top.txt")).whole_file_only     # set in an included file
+
+
+def test_pip_spec_keeps_a_direct_reference_url(tmp_path):
+    (tmp_path / "r.txt").write_text("acme @ https://example.invalid/acme-1.0.whl\n",
+                                    encoding="utf-8")
+    req = reqmod.load(str(tmp_path / "r.txt")).requirements[0]
+    assert reqmod.pip_spec(req) == "acme @ https://example.invalid/acme-1.0.whl"

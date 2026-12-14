@@ -26,6 +26,11 @@ else:                                    # pragma: no cover - exercised on the 3
 _FILES = ("requirements.txt", "pyproject.toml")
 # -r FILE, -rFILE, --requirement FILE, --requirement=FILE (all valid pip syntax)
 _INCLUDE = re.compile(r"(?:--requirement(?:=|\s+)|-r\s*)(\S.*)$")
+# options that change WHERE packages come from or pin their hashes: such a file must be installed
+# as a whole (pip install -r), never package by package from the default index - that would
+# fetch a same-named public package instead of the private one (dependency confusion)
+_SOURCE_OPTS = ("-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--no-index",
+                "--require-hashes")
 
 
 class RequirementsError(Exception):
@@ -37,6 +42,7 @@ class Loaded:
     source: str                          # the file actually read
     requirements: tuple[Requirement, ...]
     skipped: tuple[str, ...]             # lines that name no PyPI package (-e, URLs, paths)
+    whole_file_only: bool = False        # sets its own index / hashes: install via pip install -r
 
 
 @dataclass(frozen=True)
@@ -74,18 +80,21 @@ def load(path: str) -> Loaded:
                     f"{src} does not list [project].dependencies (dynamic or Poetry-managed) - "
                     "choose a requirements.txt instead")
             reqs, skipped = _parse_lines(project.get("dependencies") or [])
+            whole = False                # PEP 621 dependencies cannot name an index or hashes
         else:
-            reqs, skipped = _parse_file(src, seen=set())
+            state = {"seen": set(), "whole": False}
+            reqs, skipped = _parse_file(src, state)
+            whole = bool(state["whole"])
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise RequirementsError(f"cannot read {src}: {e}") from None
-    return Loaded(src, tuple(reqs), tuple(skipped))
+    return Loaded(src, tuple(reqs), tuple(skipped), whole)
 
 
-def _parse_file(path, seen):
+def _parse_file(path, state):
     real = os.path.realpath(path)
-    if real in seen:                     # -r cycles
+    if real in state["seen"]:            # -r cycles
         return [], []
-    seen.add(real)
+    state["seen"].add(real)
     text = _read_text(path).replace("\\\n", " ")       # line continuations
     reqs, skipped, lines = [], [], []
     for raw in text.splitlines():
@@ -95,15 +104,19 @@ def _parse_file(path, seen):
         include = _INCLUDE.match(line)
         if include:
             sub = os.path.join(os.path.dirname(path), include.group(1).strip())
-            r, s = _parse_file(sub, seen) if os.path.isfile(sub) else ([], [line])
+            r, s = _parse_file(sub, state) if os.path.isfile(sub) else ([], [line])
             reqs += r
             skipped += s
         elif line.startswith("-"):       # -c / -e / --index-url / -f ... : not a package line
             # (a -c constraints file only pins versions; it never adds a requirement)
             if line.startswith(("-e", "--editable")):
                 skipped.append(line)
+            elif re.split(r"[\s=]", line, maxsplit=1)[0] in _SOURCE_OPTS or line.startswith("-i"):
+                state["whole"] = True
         else:
-            lines.append(line.split(" --", 1)[0].strip())   # drop trailing --hash options
+            if " --hash" in line:        # hash-pinned: a per-package install would drop the pin
+                state["whole"] = True
+            lines.append(line.split(" --", 1)[0].strip())   # requirement without its options
     r, s = _parse_lines(lines)
     return reqs + r, skipped + s
 
@@ -152,6 +165,9 @@ def _satisfies(req: Requirement, installed: str) -> bool:
 
 
 def pip_spec(req: Requirement) -> str:
-    """The requirement as a pip argument, without its marker (pip gets the target's own)."""
+    """The requirement as a pip argument, without its marker (pip gets the target's own). A
+    direct reference keeps its URL, so it is never swapped for a same-named index package."""
     extras = f"[{','.join(sorted(req.extras))}]" if req.extras else ""
+    if req.url:
+        return f"{req.name}{extras} @ {req.url}"
     return f"{req.name}{extras}{req.specifier}"

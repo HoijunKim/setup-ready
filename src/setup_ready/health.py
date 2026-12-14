@@ -383,11 +383,20 @@ def check_requirements(path, version_of=_local_version, marker_env=None) -> list
     detail = f"{len(results)} requirements from {loaded.source}"
     if loaded.skipped:
         detail += f"; {len(loaded.skipped)} not checked (editable / URL / path)"
+    # A file that sets its own package index or hashes is installed only as a whole: a
+    # per-package install from the default index could fetch a same-named public package
+    # (dependency confusion) or drop the hash pins. No one-click fix for its rows, then.
+    file_cmd = winproc.cmd_text(["pip", "install", "-r", loaded.source])
+    whole = loaded.whole_file_only
     rows = [Check("requirements", "dependencies", Status.INFO, detail,
+                  hint=f"the file sets its own package index or hashes - install it whole: {file_cmd}"
+                  if whole else None,
                   detail_key="detail.req_summary_skipped" if loaded.skipped
                   else "detail.req_summary",
                   detail_args={"n": len(results), "src": loaded.source,
-                               "skipped": len(loaded.skipped)})]
+                               "skipped": len(loaded.skipped)},
+                  hint_key="hint.req_whole_file" if whole else None,
+                  hint_args={"cmd": file_cmd} if whole else {})]
     for r in results:
         name, spec = r.requirement.name, reqmod.pip_spec(r.requirement)
         if r.ok:
@@ -401,9 +410,9 @@ def check_requirements(path, version_of=_local_version, marker_env=None) -> list
         else:
             detail, dkey, dargs = f"{name} not installed", "detail.dep_missing", {"dist": name}
         rows.append(Check(f"req:{name}", "dependencies", Status.FAIL, detail,
-                          hint=winproc.cmd_text(["pip", "install", spec]),
+                          hint=file_cmd if whole else winproc.cmd_text(["pip", "install", spec]),
                           feature=profiles.PROJECT.id,
-                          fix_dists=(spec,), detail_key=dkey, detail_args=dargs))
+                          fix_dists=() if whole else (spec,), detail_key=dkey, detail_args=dargs))
     return rows
 
 # --------------------------------------------------------------------------- #

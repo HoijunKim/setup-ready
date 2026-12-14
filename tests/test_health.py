@@ -592,3 +592,14 @@ def test_find_project_root_walks_up(tmp_path):
     sub = tmp_path / "a" / "b"
     sub.mkdir(parents=True)
     assert Path(health.find_project_root(str(sub))) == tmp_path.resolve()
+
+
+def test_requirements_with_their_own_index_get_no_per_package_fix(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "--index-url https://pkgs.example.invalid/simple\nacme-utils\n", encoding="utf-8")
+    head, row = health.check_requirements(str(tmp_path), version_of=lambda d: None)
+    assert row.status is Status.FAIL and row.fix_dists == ()            # no PyPI one-click
+    assert row.hint.startswith("pip install -r ") and "requirements.txt" in row.hint
+    assert head.hint_key == "hint.req_whole_file" and head.hint_args["cmd"] == row.hint
+    rep = HealthReport([head, row])
+    assert health.missing_fix_dists(rep) == []                         # fix-all skips it too
