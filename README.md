@@ -7,11 +7,10 @@ and it sets up the right PyTorch build for the GPU it finds.
 - **Checks**: Python version and per-interpreter wheel availability (for example, MediaPipe
   has no wheel for 3.13), dependencies grouped by feature (including a cross-package numpy
   ABI check and OpenCV GUI-vs-headless detection), the NVIDIA driver and torch build,
-  devices (webcam, serial), and the workspace (writable output folder, free disk).
+  devices (webcam, serial), and the workspace (writable project folder, free disk).
   Every check is pass / warn / fail with an exact fix. The exit code suits CI: 0 means no
   failures, and `--strict` also fails on warnings. A `--fix` whose install fails also exits
-  non-zero. The checks only read: the output-folder check probes the nearest existing parent
-  instead of creating the folder.
+  non-zero. The checks only read: nothing is created or changed unless you ask for a fix.
 - **PyTorch provisioning**: maps the driver's maximum CUDA version to the highest compatible
   official wheel (cpu, cu118, cu124, cu128, ...), installs it into the target environment
   without admin rights, then verifies it with a real GPU matmul. The official wheels
@@ -28,9 +27,29 @@ elevation (UAC on Windows, sudo on Linux) are reachable only through explicit op
 ## Install
 
 ```bash
-pip install -e ".[gui]"          # CLI + desktop GUI
-pip install -e .                 # CLI only (stdlib, no dependencies)
+pipx install setup-ready            # CLI only (stdlib, no dependencies)
+pipx install "setup-ready[gui]"     # CLI + desktop GUI (PySide6)
 ```
+
+`pip install setup-ready` works too; `pipx` (or `uv tool install`) keeps the doctor out of the
+environments it checks. Standalone binaries for Windows, macOS and Linux are attached to each
+[GitHub release](https://github.com/HoijunKim/setup-ready/releases). From a checkout:
+`pip install -e ".[gui]"`.
+
+### What it checks for
+
+The checks are grouped by use case, and the GUI's profile picker narrows them to one:
+
+| Feature | Packages | Profile |
+|---|---|---|
+| core | numpy, scipy | every profile |
+| acquire | opencv-python, pyserial | acquisition, labeling |
+| label | mediapipe, opencv-python | labeling |
+| train | torch | AI, training |
+
+Pose labeling needs MediaPipe, which publishes no wheel for the newest Python. The doctor
+detects that and offers to create a dedicated Python 3.12 environment (`.venv-label`, or the
+conda env `label-py312`).
 
 ## Usage
 
@@ -69,9 +88,20 @@ python scripts/build_exe.py --all            # dist/setup-ready[.exe], dist/setu
 ./dist/setup-ready --python /path/to/python    # check a specific interpreter
 ```
 
-CI (`.github/workflows/ci.yml`) runs the tests on Windows and Linux for Python 3.10 to 3.13,
-and builds, smoke-tests and uploads binaries for each OS on a `v*` tag. PyInstaller cannot
-cross-compile, so each OS builds on its own runner.
+CI (`.github/workflows/ci.yml`) runs the tests on Windows and Linux for Python 3.10 to 3.13.
+PyInstaller cannot cross-compile, so each OS builds its binaries on its own runner.
+
+## Releasing
+
+1. Set `version` in `pyproject.toml`, move the `Unreleased` notes in `CHANGELOG.md` under it,
+   and merge.
+2. Push a matching tag: `git tag v0.1.0 && git push origin v0.1.0`.
+
+On the tag, CI runs the tests, builds and smoke-tests the binaries on all three OSes,
+publishes the sdist and wheel to PyPI, and creates a GitHub release with the binaries
+attached. PyPI publishing uses Trusted Publishing, so no token is stored. Before the first
+release, add a pending publisher on pypi.org (project `setup-ready`, repository
+`HoijunKim/setup-ready`, workflow `ci.yml`, environment `pypi`).
 
 ## Development
 
@@ -97,7 +127,6 @@ temporary folder (`tests/conftest.py`), so tests never touch the real settings s
 | `remedies.py` | One-click fixes per failed check (shared by the CLI hints and the GUI) |
 | `packages.py` | pip/conda command builders for the package and environment managers |
 | `selftest.py`, `profiles.py` | Functional self-tests and use-case profiles |
-| `project.py` | Every name specific to the target pipeline (see Status) |
 | `i18n.py`, `theme.py`, `icons.py` | Strings (en/ko), colours, SVG icons |
 | `doctor_gui.py` | The main window and `main()` |
 | `gui_model.py` | Qt-free view-model helpers |
@@ -105,21 +134,7 @@ temporary folder (`tests/conftest.py`), so tests never touch the real settings s
 | `gui_widgets.py` | Shared widgets and the worker-dialog plumbing |
 | `gui_packages.py`, `gui_envs.py` | The package-manager and environment-manager dialogs |
 
-## Status
-
-Private, pre-release. setup-ready was extracted from the kinelabel research repository
-(commit recorded in `.extracted_from`). Its program identity is renamed, but the checks
-still target the kinelabel pipeline. The pipeline's names (the pip distribution behind the
-extras hints, the `kinelabel-label` / `.venv-label` autolabel environments, the
-`configs/default.yaml` and `outputs/` workspace layout, the model cache folder) live in
-`project.py`. What remains pipeline-specific outside it:
-
-- The feature/dependency table (`health.FEATURES`).
-- The NinaPro dataset check under `data/` (`health.check_real_dataset`, `i18n` keys
-  `detail.dataset_*`).
-- The serial device check's default of an 8-channel EMG sensor (`health.check_serial`,
-  `i18n` key `detail.serial_candidates`).
-
 ## License
 
-Not licensed yet. A license will be chosen before the repository is made public.
+MIT, see [LICENSE](LICENSE). The optional GUI uses PySide6 (LGPLv3); the standalone binaries
+bundle it, together with opencv-python and pyserial.

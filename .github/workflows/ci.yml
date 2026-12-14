@@ -12,8 +12,8 @@ jobs:
     # Static gates: ruff (style + bug-prone patterns) and mypy (types) over the whole package.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install
@@ -39,8 +39,8 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen        # PySide6 widgets build headless, no display server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -75,8 +75,8 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: System libs for headless Qt (Linux)
@@ -110,9 +110,9 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -157,7 +157,7 @@ jobs:
           echo "GUI binary constructs its window headless and exits clean: OK"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: setup-ready-${{ matrix.os }}
           path: |
@@ -166,3 +166,60 @@ jobs:
             dist/setup-ready-gui
             dist/setup-ready-gui.exe
           if-no-files-found: error
+
+  pypi:
+    # Publish the sdist + wheel to PyPI on a version tag, via Trusted Publishing (OIDC): no API
+    # token is stored in the repo. One-time setup on pypi.org: add a (pending) trusted publisher
+    # for this repository, workflow "ci.yml", environment "pypi".
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, test, build]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check dist/*
+      - name: Check the tag matches the package version
+        shell: bash
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != version $version"; exit 1; }
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  release:
+    # Attach the per-OS binaries to a GitHub Release for the tag. The build matrix uploads one
+    # artifact per OS with identical file names, so each file gets an OS suffix here.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+      - name: Name binaries per OS
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir upload
+          for dir in artifacts/setup-ready-*; do
+            os=${dir#artifacts/setup-ready-}; os=${os%-latest}; os=${os/ubuntu/linux}
+            for f in "$dir"/*; do
+              base=$(basename "$f"); stem=${base%.exe}; ext=${base#"$stem"}
+              cp "$f" "upload/$stem-$os$ext"
+            done
+          done
+          ls -l upload
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" upload/* --repo "$GITHUB_REPOSITORY" --generate-notes

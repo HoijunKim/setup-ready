@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]   # PEP 639 license metadata
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,36 @@ version = "0.1.0"
 description = "System health check and PyTorch/CUDA setup for Python ML workstations (CLI + desktop GUI)"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Hoijun Kim" }]
+keywords = ["pytorch", "cuda", "gpu", "health-check", "doctor", "machine-learning", "environment"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Environment :: Win32 (MS Windows)",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: System :: Installation/Setup",
+    "Topic :: Utilities",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/HoijunKim/setup-ready"
+Issues = "https://github.com/HoijunKim/setup-ready/issues"
+Changelog = "https://github.com/HoijunKim/setup-ready/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 gui = ["PySide6>=6.6"]
