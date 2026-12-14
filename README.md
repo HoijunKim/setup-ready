@@ -57,8 +57,9 @@ follow each project's own requirement files:
 `--requirements PATH` checks your own project instead: a folder with `requirements.txt` or
 `pyproject.toml`, or the file itself. Environment markers are evaluated for the target
 interpreter, so `triton; sys_platform == "linux"` is skipped on Windows. Editable, URL and
-path requirements are listed as not checked. A file that sets its own package index
-(`--index-url`, `--find-links`) or hashes is never installed package by package: the doctor
+path requirements are listed as not checked. A file with pip options that can change where
+packages come from (`--index-url`, `--find-links`, `-c`, ...) or with hashes is never installed
+package by package: the doctor
 points at `pip install -r <file>`, so a private index and hash pins stay in force and a
 same-named public package cannot be pulled in instead.
 

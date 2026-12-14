@@ -19,8 +19,9 @@ First public release.
   OpenCV/MediaPipe, with minimum versions, required tools (ffmpeg), Python floors and GPU
   memory. The default overview shows one readiness row per preset.
 - Project requirements (`--requirements`): checks any folder's `requirements.txt` or
-  `pyproject.toml` against the target interpreter, with its environment markers. A file that
-  sets its own package index or hashes is only ever installed whole (`pip install -r`).
+  `pyproject.toml` against the target interpreter, with its environment markers. A file with
+  pip options such as its own package index, or with hashes, is only ever installed whole
+  (`pip install -r`).
 - `--fix` installs torch-family packages first from the GPU-matched wheel index, then the rest.
 - PyTorch provisioner: picks the official CUDA (or CPU) wheel for the installed driver,
   installs it into the target environment and verifies it with a GPU matmul.

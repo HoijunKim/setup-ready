@@ -441,8 +441,8 @@ STRINGS = {
     "hint.python_floor": {"en": "create an environment with Python {ver} or newer",
                           "ko": "Python {ver} 이상으로 환경을 만드세요"},
     "hint.req_whole_file": {
-        "en": "the file sets its own package index or hashes - install it whole: {cmd}",
-        "ko": "이 파일은 자체 패키지 인덱스나 해시를 지정합니다 - 파일 전체로 설치하세요: {cmd}"},
+        "en": "the file has pip options (index, constraints, hashes) - install it whole: {cmd}",
+        "ko": "이 파일에 pip 옵션(인덱스, 제약, 해시)이 있습니다 - 파일 전체로 설치하세요: {cmd}"},
     "hint.req_error": {"en": "choose a folder with requirements.txt or pyproject.toml",
                        "ko": "requirements.txt 또는 pyproject.toml이 있는 폴더를 선택하세요"},
     "hint.vram_low": {"en": "use the project's low-VRAM mode, or a GPU with more memory",

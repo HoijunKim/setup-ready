@@ -389,7 +389,8 @@ def check_requirements(path, version_of=_local_version, marker_env=None) -> list
     file_cmd = winproc.cmd_text(["pip", "install", "-r", loaded.source])
     whole = loaded.whole_file_only
     rows = [Check("requirements", "dependencies", Status.INFO, detail,
-                  hint=f"the file sets its own package index or hashes - install it whole: {file_cmd}"
+                  hint=f"the file has pip options (index, constraints, hashes) - install it "
+                       f"whole: {file_cmd}"
                   if whole else None,
                   detail_key="detail.req_summary_skipped" if loaded.skipped
                   else "detail.req_summary",

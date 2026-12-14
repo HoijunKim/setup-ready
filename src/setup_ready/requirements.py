@@ -26,11 +26,12 @@ else:                                    # pragma: no cover - exercised on the 3
 _FILES = ("requirements.txt", "pyproject.toml")
 # -r FILE, -rFILE, --requirement FILE, --requirement=FILE (all valid pip syntax)
 _INCLUDE = re.compile(r"(?:--requirement(?:=|\s+)|-r\s*)(\S.*)$")
-# options that change WHERE packages come from or pin their hashes: such a file must be installed
-# as a whole (pip install -r), never package by package from the default index - that would
-# fetch a same-named public package instead of the private one (dependency confusion)
-_SOURCE_OPTS = ("-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--no-index",
-                "--require-hashes")
+# A file whose options may change WHERE packages come from (an index, find-links, a constraints
+# file) or pin hashes must be installed as a whole (pip install -r), never package by package from
+# the default index - that could fetch a same-named public package (dependency confusion). Fail
+# closed: every option except these known-harmless ones marks the file whole-only, so attached
+# short forms (-fwheels) and optparse abbreviations (--extra-index) cannot slip through.
+_HARMLESS_OPTS = frozenset({"--pre", "--prefer-binary", "--only-binary", "--no-binary"})
 
 
 class RequirementsError(Exception):
@@ -111,12 +112,13 @@ def _parse_file(path, state):
             # (a -c constraints file only pins versions; it never adds a requirement)
             if line.startswith(("-e", "--editable")):
                 skipped.append(line)
-            elif re.split(r"[\s=]", line, maxsplit=1)[0] in _SOURCE_OPTS or line.startswith("-i"):
+            elif re.split(r"[\s=]", line, maxsplit=1)[0] not in _HARMLESS_OPTS:
                 state["whole"] = True
         else:
-            if " --hash" in line:        # hash-pinned: a per-package install would drop the pin
+            req, *opts = re.split(r"\s--", line, maxsplit=1)
+            if opts:                     # --hash / per-package options: a split install drops them
                 state["whole"] = True
-            lines.append(line.split(" --", 1)[0].strip())   # requirement without its options
+            lines.append(req.strip())
     r, s = _parse_lines(lines)
     return reqs + r, skipped + s
 
