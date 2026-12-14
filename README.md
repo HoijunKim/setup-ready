@@ -61,7 +61,9 @@ path requirements are listed as not checked. A file with pip options that can ch
 packages come from (`--index-url`, `--find-links`, `-c`, ...) or with hashes is never installed
 package by package: the doctor
 points at `pip install -r <file>`, so a private index and hash pins stay in force and a
-same-named public package cannot be pulled in instead.
+same-named public package cannot be pulled in instead. The same holds for a `pyproject.toml`
+whose `[tool.uv]`, Poetry or PDM tables set a package index (`uv sync`, `poetry install`,
+`pdm install`).
 
 torch, torchvision and torchaudio are never installed from plain PyPI, where the Windows
 wheel is CPU-only: `--fix` and the GUI install them first, from the wheel index that matches

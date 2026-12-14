@@ -18,6 +18,8 @@ from packaging.markers import default_environment
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.version import InvalidVersion, Version
 
+from . import winproc
+
 if sys.version_info >= (3, 11):
     import tomllib
 else:                                    # pragma: no cover - exercised on the 3.10 CI leg
@@ -32,6 +34,11 @@ _INCLUDE = re.compile(r"(?:--requirement(?:=|\s+)|-r\s*)(\S.*)$")
 # closed: every option except these known-harmless ones marks the file whole-only, so attached
 # short forms (-fwheels) and optparse abbreviations (--extra-index) cannot slip through.
 _HARMLESS_OPTS = frozenset({"--pre", "--prefer-binary", "--only-binary", "--no-binary"})
+# pyproject tables where a tool sets its own package index; plain pip ignores them all
+_TOOL_INDEXES = (("uv", ("index", "sources", "index-url", "extra-index-url", "find-links"),
+                  "uv sync"),
+                 ("poetry", ("source",), "poetry install"),
+                 ("pdm", ("source",), "pdm install"))
 
 
 class RequirementsError(Exception):
@@ -43,7 +50,9 @@ class Loaded:
     source: str                          # the file actually read
     requirements: tuple[Requirement, ...]
     skipped: tuple[str, ...]             # lines that name no PyPI package (-e, URLs, paths)
-    whole_file_only: bool = False        # sets its own index / hashes: install via pip install -r
+    # set when per-package installs from the default index are unsafe (own index, hashes,
+    # constraints): the command that installs the project as a whole instead
+    whole_cmd: str | None = None
 
 
 @dataclass(frozen=True)
@@ -81,14 +90,23 @@ def load(path: str) -> Loaded:
                     f"{src} does not list [project].dependencies (dynamic or Poetry-managed) - "
                     "choose a requirements.txt instead")
             reqs, skipped = _parse_lines(project.get("dependencies") or [])
-            whole = False                # PEP 621 dependencies cannot name an index or hashes
+            whole = _tool_index_cmd(data.get("tool") or {})
         else:
             state = {"seen": set(), "whole": False}
             reqs, skipped = _parse_file(src, state)
-            whole = bool(state["whole"])
+            whole = winproc.cmd_text(["pip", "install", "-r", src]) if state["whole"] else None
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise RequirementsError(f"cannot read {src}: {e}") from None
     return Loaded(src, tuple(reqs), tuple(skipped), whole)
+
+
+def _tool_index_cmd(tool: dict) -> str | None:
+    """The install command of the first tool whose pyproject table sets a package index."""
+    for name, keys, cmd in _TOOL_INDEXES:
+        table = tool.get(name)
+        if isinstance(table, dict) and any(k in table for k in keys):
+            return cmd
+    return None
 
 
 def _parse_file(path, state):
@@ -105,6 +123,8 @@ def _parse_file(path, state):
         include = _INCLUDE.match(line)
         if include:
             sub = os.path.join(os.path.dirname(path), include.group(1).strip())
+            if not os.path.isfile(sub):  # unread: it may set an index, so fail closed
+                state["whole"] = True
             r, s = _parse_file(sub, state) if os.path.isfile(sub) else ([], [line])
             reqs += r
             skipped += s

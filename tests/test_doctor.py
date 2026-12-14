@@ -672,6 +672,19 @@ def test_run_fix_stops_after_a_failed_step(monkeypatch):
     assert calls == [["/t/py", "-m", "pip", "install", "--upgrade", "torch"]]   # no index: PyPI
 
 
+def test_run_fix_points_a_whole_only_project_at_its_own_install(monkeypatch, capsys, tmp_path):
+    from setup_ready import health
+    calls = []
+    monkeypatch.setattr(doctor.subprocess, "call", lambda cmd, **k: calls.append(cmd) or 0)
+    (tmp_path / "requirements.txt").write_text("-i https://x.invalid/simple\nacme-utils\n",
+                                               encoding="utf-8")
+    rep = health.HealthReport(health.check_requirements(str(tmp_path), version_of=lambda d: None))
+    assert doctor._run_fix(types.SimpleNamespace(yes=True, dry_run=False), rep,
+                           python_exe="/t/py") == 0
+    err = capsys.readouterr().err
+    assert not calls and "not installing package by package" in err and "pip install -r" in err
+
+
 def test_elevate_argv_frozen_reruns_binary(monkeypatch):
     monkeypatch.setattr(doctor, "is_frozen", lambda: True)
     monkeypatch.setattr(doctor.sys, "argv",

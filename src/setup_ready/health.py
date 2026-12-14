@@ -383,14 +383,14 @@ def check_requirements(path, version_of=_local_version, marker_env=None) -> list
     detail = f"{len(results)} requirements from {loaded.source}"
     if loaded.skipped:
         detail += f"; {len(loaded.skipped)} not checked (editable / URL / path)"
-    # A file that sets its own package index or hashes is installed only as a whole: a
+    # A project that sets its own package index or hashes is installed only as a whole: a
     # per-package install from the default index could fetch a same-named public package
     # (dependency confusion) or drop the hash pins. No one-click fix for its rows, then.
-    file_cmd = winproc.cmd_text(["pip", "install", "-r", loaded.source])
-    whole = loaded.whole_file_only
+    file_cmd = loaded.whole_cmd
+    whole = file_cmd is not None
     rows = [Check("requirements", "dependencies", Status.INFO, detail,
-                  hint=f"the file has pip options (index, constraints, hashes) - install it "
-                       f"whole: {file_cmd}"
+                  hint=f"the project sets its own package index, constraints or hashes - "
+                       f"install it whole: {file_cmd}"
                   if whole else None,
                   detail_key="detail.req_summary_skipped" if loaded.skipped
                   else "detail.req_summary",
@@ -411,7 +411,7 @@ def check_requirements(path, version_of=_local_version, marker_env=None) -> list
         else:
             detail, dkey, dargs = f"{name} not installed", "detail.dep_missing", {"dist": name}
         rows.append(Check(f"req:{name}", "dependencies", Status.FAIL, detail,
-                          hint=file_cmd if whole else winproc.cmd_text(["pip", "install", spec]),
+                          hint=file_cmd or winproc.cmd_text(["pip", "install", spec]),
                           feature=profiles.PROJECT.id,
                           fix_dists=() if whole else (spec,), detail_key=dkey, detail_args=dargs))
     return rows

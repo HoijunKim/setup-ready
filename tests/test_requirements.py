@@ -127,11 +127,28 @@ def test_files_with_their_own_index_or_hashes_install_only_as_a_whole(tmp_path):
         f = tmp_path / f"r{i}.txt"
         f.write_text(text, encoding="utf-8")
         loaded = reqmod.load(str(f))
-        assert loaded.whole_file_only is whole, text
+        assert (loaded.whole_cmd is not None) is whole, text
+        if whole:
+            assert loaded.whole_cmd.startswith("pip install -r ")
         assert _names(loaded) == ["acme-utils"], text
     (tmp_path / "base.txt").write_text("-i https://x.invalid\n", encoding="utf-8")
     (tmp_path / "top.txt").write_text("-r base.txt\nacme-utils\n", encoding="utf-8")
-    assert reqmod.load(str(tmp_path / "top.txt")).whole_file_only     # set in an included file
+    assert reqmod.load(str(tmp_path / "top.txt")).whole_cmd           # set in an included file
+    (tmp_path / "gone.txt").write_text("-r missing.txt\nacme-utils\n", encoding="utf-8")
+    assert reqmod.load(str(tmp_path / "gone.txt")).whole_cmd          # unread: fail closed
+
+
+def test_pyproject_with_a_tool_package_index_installs_only_whole(tmp_path):
+    f = tmp_path / "pyproject.toml"
+    head = '[project]\nname = "x"\ndependencies = ["acme-utils"]\n'
+    for table, cmd in (('[[tool.uv.index]]\nurl = "https://x.invalid"\n', "uv sync"),
+                       ('[tool.uv.sources]\nacme-utils = { index = "corp" }\n', "uv sync"),
+                       ('[[tool.poetry.source]]\nname = "corp"\n', "poetry install"),
+                       ('[[tool.pdm.source]]\nname = "corp"\n', "pdm install")):
+        f.write_text(head + table, encoding="utf-8")
+        assert reqmod.load(str(f)).whole_cmd == cmd, table
+    f.write_text(head + '[tool.ruff]\nline-length = 100\n', encoding="utf-8")
+    assert reqmod.load(str(f)).whole_cmd is None
 
 
 def test_pip_spec_keeps_a_direct_reference_url(tmp_path):

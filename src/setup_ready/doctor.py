@@ -1222,7 +1222,14 @@ def _run_fix(args, report, python_exe=None) -> int:
     if installable:
         steps.append([python_exe, "-m", "pip", "install", "--upgrade", *installable])
     if not steps:
-        print("[fix] nothing to install.", file=log)
+        whole = next((c.hint_args["cmd"] for c in report.checks
+                      if c.hint_key == "hint.req_whole_file"), None)
+        if whole and any(c.name.startswith("req:") and c.status is health.Status.FAIL
+                         for c in report.checks):
+            print("[fix] not installing package by package: the project sets its own package "
+                  f"index, constraints or hashes. Install it whole: {whole}", file=log)
+        else:
+            print("[fix] nothing to install.", file=log)
         return 0
 
     if python_exe == sys.executable:
