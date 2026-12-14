@@ -62,3 +62,10 @@ def test_child_interpreters_never_import_from_the_working_directory(tmp_path):
     doctor = run(winproc.python_m(sys.executable, "setup_ready.doctor", "--help"))
     assert doctor.returncode == 0 and "HIJACKED" not in doctor.stdout
     assert "health check" in doctor.stdout.lower()
+
+
+def test_cmd_text_quotes_only_what_a_shell_would_misread():
+    assert winproc.cmd_text(["pip", "install", "numpy>=1.25", "C:\\My Env\\py", "", 'a"b']) == \
+        'pip install "numpy>=1.25" "C:\\My Env\\py" "" "a\\"b"'
+    assert winproc.cmd_text(["/py", "-m", "pip", "--index-url", "https://x/cu128"]) == \
+        "/py -m pip --index-url https://x/cu128"

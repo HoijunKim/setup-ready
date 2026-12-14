@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from setup_ready import health
+from setup_ready import health, profiles
 from setup_ready.health import Check, DepInfo, HealthReport, Status
 
 
@@ -19,27 +19,6 @@ def test_build_local_report_includes_environment():
     from setup_ready import doctor
     rep = doctor.build_local_report(only={"system"})       # local path: running interp IS target
     assert any(c.name == "environment" for c in rep.checks)
-
-
-def test_check_autolabel_env_ready_conda():
-    c = health.check_autolabel_env(root="/proj", conda_exe="/opt/conda/bin/conda",
-                                   isfile=lambda p: "label-py312" in p,
-                                   prober=lambda p: {"py": "3.12", "mediapipe": True})
-    assert c.status is Status.OK and "ready" in c.detail
-
-
-def test_check_autolabel_env_exists_but_incomplete():
-    c = health.check_autolabel_env(root="/proj", conda_exe="/opt/conda/bin/conda",
-                                   isfile=lambda p: "label-py312" in p,
-                                   prober=lambda p: {"py": "3.12", "mediapipe": False})
-    assert c.status is Status.WARN and "mediapipe" in c.detail
-
-
-def test_check_autolabel_env_venv_ready_without_conda():
-    c = health.check_autolabel_env(root="/proj", conda_exe=None,
-                                   isfile=lambda p: ".venv-label" in p,
-                                   prober=lambda p: {"py": "3.12", "mediapipe": True})
-    assert c.status is Status.OK and ".venv-label" in c.detail
 
 
 def test_check_accelerators_not_installed():
@@ -81,45 +60,6 @@ def test_check_accelerators_cpu_only_is_info():
     c = health.check_accelerators(
         prober=lambda py: ("ok", ["AzureExecutionProvider", "CPUExecutionProvider"]))
     assert c.status is Status.INFO and "only the CPU" in c.detail
-
-
-def test_check_autolabel_env_absent_returns_none():
-    c = health.check_autolabel_env(root="/proj", conda_exe=None,
-                                   isfile=lambda p: False, prober=lambda p: None)
-    assert c is None
-
-
-def test_check_autolabel_env_prefers_ready_over_incomplete():
-    # a conda env exists but has no mediapipe, AND a ready .venv-label exists -> OK wins, not WARN
-    def prober(py):
-        return {"py": "3.12", "mediapipe": ".venv-label" in py}
-
-    c = health.check_autolabel_env(root="/proj", conda_exe="/opt/conda/bin/conda",
-                                   isfile=lambda p: "label-py312" in p or ".venv-label" in p,
-                                   prober=prober)
-    assert c.status is Status.OK and ".venv-label" in c.detail
-
-
-def test_check_autolabel_env_finds_micromamba_via_root_prefix():
-    # micromamba envs live under MAMBA_ROOT_PREFIX/envs, not dirname(dirname(binary))
-    c = health.check_autolabel_env(
-        root="/proj", conda_exe="/home/u/.local/bin/micromamba",
-        environ={"MAMBA_ROOT_PREFIX": "/home/u/micromamba"},
-        isfile=lambda p: "micromamba" in p and "label-py312" in p,
-        prober=lambda p: {"py": "3.12", "mediapipe": True})
-    assert c.status is Status.OK
-
-
-def test_check_autolabel_env_finds_venv_in_cwd():
-    import os
-    cwd_py = os.path.join(os.getcwd(), ".venv-label",
-                          "Scripts" if os.name == "nt" else "bin",
-                          "python.exe" if os.name == "nt" else "python")
-    # remedy creates .venv-label in the CWD, which may differ from the project root
-    c = health.check_autolabel_env(root="/some/other/projroot", conda_exe=None,
-                                   isfile=lambda p: p == cwd_py,
-                                   prober=lambda p: {"py": "3.12", "mediapipe": True})
-    assert c.status is Status.OK
 
 
 # --- fake probes ----------------------------------------------------------- #
@@ -200,89 +140,177 @@ def test_python_version_floor():
     assert health.check_python_version((3, 9, 18)).status is Status.FAIL
 
 
-def test_interpreter_wheels_blocks_mediapipe_on_313():
-    absent = make_prober({})  # nothing installed
-    checks = health.check_interpreter_wheels(py=(3, 13), prober=absent)
-    names = {c.name for c in checks}
-    assert "wheels:mediapipe" in names            # no 3.13 wheel
-    assert "wheels:torch" not in names            # torch ceiling is 3.13
-
-
-def test_interpreter_wheels_silent_on_312():
-    assert health.check_interpreter_wheels(py=(3, 12), prober=make_prober({})) == []
-
-
-def test_interpreter_wheels_skips_installed():
-    installed = make_prober({"mediapipe": True})
-    assert health.check_interpreter_wheels(py=(3, 13), prober=installed) == []
-
-
-def test_demote_mediapipe_when_autolabel_env_ready():
-    # a ready dedicated 3.12 env handles mediapipe -> the running-interp WARNs drop to INFO
-    r = health.HealthReport()
-    r.add(health.Check("autolabel_env", "system", health.Status.OK, "ready"))
-    r.add(health.Check("wheels:mediapipe", "system", health.Status.WARN, "no wheel"))
-    r.add(health.Check("dep:label:mediapipe", "dependencies", health.Status.WARN, "missing",
-                       fix_dists=("mediapipe",)))
-    health._demote_handled_mediapipe(r)
-    by = {c.name: c for c in r.checks}
-    assert by["wheels:mediapipe"].status is health.Status.INFO
-    assert by["dep:label:mediapipe"].status is health.Status.INFO
-
-
-def test_no_demote_when_autolabel_env_not_ready():
-    r = health.HealthReport()
-    r.add(health.Check("autolabel_env", "system", health.Status.WARN, "incomplete"))
-    r.add(health.Check("wheels:mediapipe", "system", health.Status.WARN, "no wheel"))
-    health._demote_handled_mediapipe(r)
-    assert {c.name: c for c in r.checks}["wheels:mediapipe"].status is health.Status.WARN
-
-
 # --- dependency checks ----------------------------------------------------- #
 
-def test_dependencies_core_missing_is_fail():
-    prober = make_prober({"scipy": True})   # numpy missing
-    checks = health.check_dependencies(prober=prober)
-    numpy_check = next(c for c in checks if c.name == "dep:core:numpy")
-    assert numpy_check.status is Status.FAIL
+YOLO = profiles.get("yolo")
 
 
-def test_dependencies_optional_missing_is_warn_with_fix():
-    prober = make_prober({"numpy": True, "scipy": True})  # acquire deps missing
-    checks = health.check_dependencies(prober=prober)
-    serial = next(c for c in checks if c.name == "dep:acquire:pyserial")
-    assert serial.status is Status.WARN
-    assert serial.fix_dists == ("pyserial",)
-    assert serial.hint == "pip install pyserial"           # a real, resolvable command
+def _dep(checks, dist):
+    return next(c for c in checks if c.name.endswith(":" + dist))
 
 
-def test_dependencies_core_missing_is_remediable():
-    prober = make_prober({"scipy": True})                 # numpy (core) missing
-    checks = health.check_dependencies(prober=prober)
-    numpy_check = next(c for c in checks if c.name == "dep:core:numpy")
-    assert numpy_check.status is Status.FAIL
-    assert numpy_check.fix_dists == ("numpy",)            # fixable despite extra=None
-    assert numpy_check.hint == "pip install numpy"
+def test_dependencies_required_missing_is_fail_with_fix():
+    checks = health.check_dependencies(YOLO, prober=make_prober({"torch": True, "torchvision": True}))
+    ul = _dep(checks, "ultralytics")
+    assert (ul.name, ul.status, ul.feature) == ("dep:yolo:ultralytics", Status.FAIL, "yolo")
+    assert ul.fix_dists == ("ultralytics",) and ul.hint == "pip install ultralytics"
+    cv = _dep(checks, "opencv-python")
+    assert cv.fix_dists == ("opencv-python>=4.7.0",)       # the project's floor rides along
 
 
-def test_missing_fix_dists_includes_core():
-    rep = health.run_health(only={"dependencies"}, prober=make_prober({"scipy": True}))
-    installable, _ = health.missing_fix_dists(rep)
-    assert "numpy" in installable
+def test_dependencies_optional_missing_is_warn():
+    checks = health.check_dependencies(profiles.get("vision"),
+                                       prober=make_prober({"cv2": True, "mediapipe": True,
+                                                           "numpy": True}))
+    serial = _dep(checks, "pyserial")
+    assert serial.status is Status.WARN and serial.fix_dists == ("pyserial",)
+
+
+def test_dependencies_below_min_version_is_fail_with_upgrade():
+    prober = make_prober({"cv2": True}, versions={"cv2": "4.5.1"})
+    cv = _dep(health.check_dependencies(YOLO, prober=prober), "opencv-python")
+    assert cv.status is Status.FAIL and cv.detail_key == "detail.dep_old"
+    assert cv.hint == 'pip install --upgrade "opencv-python>=4.7.0"'
+
+
+def test_dependencies_torch_family_points_at_the_gpu_installer():
+    tv = _dep(health.check_dependencies(YOLO, prober=make_prober({})), "torchvision")
+    assert tv.fix_dists == ("torchvision>=0.9.0",) and tv.hint_key == "hint.torch_family"
+    assert "--install --packages torchvision" in tv.hint
 
 
 def test_dependencies_present_is_ok():
-    checks = health.check_dependencies(prober=ALL_PRESENT)
-    assert all(c.status is Status.OK for c in checks)
+    prober = make_prober({"ultralytics": True, "torch": True, "torchvision": True, "cv2": True},
+                         versions={"cv2": "4.10.0", "torch": "2.15.0", "torchvision": "0.30.0"})
+    assert all(c.status is Status.OK for c in health.check_dependencies(YOLO, prober=prober))
 
 
 def test_dependencies_serial_not_pyserial_is_warn():
-    prober = make_prober({"numpy": True, "scipy": True, "serial": True},
-                         feature_ok_map={"serial": False},
+    prober = make_prober({"serial": True}, feature_ok_map={"serial": False},
                          notes={"serial": "module 'serial' is not pyserial"})
-    checks = health.check_dependencies(prober=prober)
-    serial = next(c for c in checks if c.name == "dep:acquire:pyserial")
-    assert serial.status is Status.WARN
+    serial = _dep(health.check_dependencies(profiles.get("vision"), prober=prober), "pyserial")
+    assert serial.status is Status.WARN and "not pyserial" in serial.detail
+
+
+def test_overview_is_one_info_row_per_preset_and_probes_each_dist_once():
+    seen = []
+
+    def prober(dist, imp):
+        seen.append(dist)
+        return DepInfo(dist, imp, present=imp in ("torch", "torchvision", "numpy"))
+
+    checks = health.check_dependencies(None, prober=prober, tool_dirs=())
+    assert [c.name for c in checks] == [f"profile:{p.id}" for p in profiles.PRESETS]
+    by = {c.feature: c for c in checks}
+    assert by["pytorch"].status is Status.OK and by["pytorch"].detail_args == {"n": 3}
+    assert by["yolo"].status is Status.INFO and "ultralytics" in by["yolo"].detail
+    assert by["yolo"].hint == "setup-ready --profile yolo --fix"
+    assert len(seen) == len(set(seen))                     # one probe per distribution
+
+
+def test_overview_counts_a_missing_tool():
+    prober = make_prober({"whisper": True, "torch": True, "numba": True, "tiktoken": True})
+    checks = health.check_dependencies(None, prober=prober, tool_dirs=())
+    w = next(c for c in checks if c.feature == "whisper")
+    if health.find_tool("ffmpeg") is None:                 # host-dependent: only when absent
+        assert w.status is Status.INFO and "ffmpeg (command)" in w.detail
+
+
+def test_check_tools_found_and_missing():
+    whisper = profiles.get("whisper")
+    ok = health.check_tools(whisper, which=lambda name, path=None: "/usr/bin/ffmpeg")
+    assert ok[0].status is Status.OK and ok[0].detail_args["path"] == "/usr/bin/ffmpeg"
+    miss = health.check_tools(whisper, which=lambda name, path=None: None, system="Darwin")
+    assert miss[0].status is Status.FAIL and miss[0].hint == "brew install ffmpeg"
+    other = health.check_tools(whisper, which=lambda name, path=None: None, system="Plan9")
+    assert other[0].hint == "install ffmpeg and put it on PATH"
+
+
+def test_find_tool_searches_the_target_env_dirs():
+    calls = []
+
+    def which(name, path=None):
+        calls.append(path)
+        return "/env/bin/ffmpeg" if path else None
+
+    assert health.find_tool("ffmpeg", ("/env/bin",), which) == "/env/bin/ffmpeg"
+    assert calls == [None, "/env/bin"]
+    assert health.find_tool("ffmpeg", (), lambda n, path=None: None) is None
+
+
+def test_tool_dirs_for_covers_venv_and_conda_layouts():
+    import os
+    dirs = health.tool_dirs_for(os.path.join("env", "python"))
+    assert "env" in dirs and os.path.join("env", "Library", "bin") in dirs
+    assert health.tool_dirs_for(None) == ()
+
+
+def test_python_floor_warns_below_the_project_minimum():
+    comfy = profiles.get("comfyui")
+    low = health.check_python_floor(comfy, (3, 11, 9))
+    assert low.status is Status.WARN and low.detail_args == {"ver": "3.12", "cur": "3.11"}
+    assert health.check_python_floor(comfy, (3, 12, 0)) is None
+    assert health.check_python_floor(profiles.get("llm"), (3, 10, 0)) is None
+
+
+def test_requirements_rows(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "numpy>=1.25\nfoo-bar==1.0\ntriton; sys_platform == 'never'\n-e ./local\n",
+        encoding="utf-8")
+    versions = {"numpy": "1.21.0"}
+    rows = health.check_requirements(str(tmp_path), version_of=versions.get)
+    head, *reqs = rows
+    assert head.name == "requirements" and head.status is Status.INFO
+    assert head.detail_key == "detail.req_summary_skipped" and head.detail_args["skipped"] == 1
+    by = {c.name: c for c in reqs}
+    assert set(by) == {"req:numpy", "req:foo-bar"}         # the marker excludes triton
+    assert by["req:numpy"].status is Status.FAIL and by["req:numpy"].fix_dists == ("numpy>=1.25",)
+    assert by["req:numpy"].detail_key == "detail.req_mismatch"
+    assert by["req:foo-bar"].detail_key == "detail.dep_missing"
+    versions.update({"numpy": "2.1.0", "foo-bar": "1.0"})
+    assert all(c.status is Status.OK for c in health.check_requirements(str(tmp_path),
+                                                                         version_of=versions.get)[1:])
+
+
+def test_requirements_error_is_one_fail_row(tmp_path):
+    rows = health.check_requirements(str(tmp_path))
+    assert len(rows) == 1 and rows[0].status is Status.FAIL
+    assert rows[0].hint_key == "hint.req_error"
+
+
+def test_run_health_scopes_to_the_profile(tmp_path):
+    rep = health.run_health(root=str(tmp_path), profile=profiles.get("llm"),
+                            prober=make_prober({}), python_version=(3, 12, 0))
+    cats = {c.category for c in rep.checks}
+    assert "devices" not in cats and "gpu/torch" not in cats
+    assert not any(c.name == "opencv_gui" for c in rep.checks)   # llm has no opencv
+    vis = health.run_health(root=str(tmp_path), profile=profiles.get("vision"),
+                            prober=make_prober({}), only={"dependencies"})
+    assert any(c.name == "opencv_gui" for c in vis.checks)
+
+
+def test_run_health_requirements_replace_the_package_rows(tmp_path):
+    (tmp_path / "requirements.txt").write_text("numpy\n", encoding="utf-8")
+    rep = health.run_health(root=str(tmp_path), profile=profiles.PROJECT, only={"dependencies"},
+                            requirements=str(tmp_path), version_of=lambda d: "1.0",
+                            abi_check=False)
+    names = [c.name for c in rep.checks]
+    assert names[:2] == ["requirements", "req:numpy"] and not any(n.startswith("dep:") for n in names)
+
+
+def test_run_health_adds_tools_and_python_floor(tmp_path):
+    rep = health.run_health(root=str(tmp_path), profile=profiles.get("comfyui"),
+                            only={"system", "dependencies"}, prober=make_prober({}),
+                            python_version=(3, 11, 0), abi_check=False)
+    assert any(c.name == "python_floor" for c in rep.checks)
+
+
+def test_missing_fix_dists_skips_info_rows():
+    rep = health.run_health(only={"dependencies"}, prober=make_prober({}), abi_check=False)
+    assert health.missing_fix_dists(rep) == []             # overview rows are INFO, not to-dos
+    rep = health.run_health(only={"dependencies"}, prober=make_prober({}), abi_check=False,
+                            profile=profiles.get("llm"))
+    assert health.missing_fix_dists(rep) == ["llama-cpp-python", "huggingface-hub"]  # optional = WARN
 
 
 # --- numpy ABI ------------------------------------------------------------- #
@@ -419,7 +447,7 @@ def test_serial_missing_pyserial_warns():
 def test_missing_fix_dists_harvests_device_checks():
     # --only devices still yields installable deps (regression: was "nothing to install")
     rep = health.run_health(only={"devices"}, prober=make_prober({}))
-    installable, _ = health.missing_fix_dists(rep)
+    installable = health.missing_fix_dists(rep)
     assert "opencv-python" in installable and "pyserial" in installable
 
 
@@ -476,7 +504,7 @@ def test_out_writable_warns_when_path_is_a_file(tmp_path):
 
 def test_report_json_round_trip_keeps_i18n_and_fix_handles():
     rep = HealthReport([Check("dep:label:mediapipe", "dependencies", Status.WARN, "missing",
-                              hint="pip install mediapipe", feature="label", extra="label",
+                              hint="pip install mediapipe", feature="label",
                               fix_dists=("mediapipe",), detail_key="detail.dep_missing",
                               detail_args={"path": Path("/x")},
                               hint_key="hint.k", hint_args={"n": 1})])
@@ -488,12 +516,18 @@ def test_report_json_round_trip_keeps_i18n_and_fix_handles():
     assert c.hint_args == {"n": 1}
 
 
-def test_pip_fix_plan_routes_torch_out():
+def test_pip_fix_plan_routes_the_torch_family_out():
     rep = HealthReport([Check("a", "dependencies", Status.WARN, fix_dists=("torch", "numpy")),
-                        Check("b", "dependencies", Status.FAIL, fix_dists=("mediapipe",))])
-    inst, blocked, torch_wanted = health.pip_fix_plan(rep, py=(3, 13))
-    assert inst == ["numpy"] and torch_wanted
-    assert blocked and "mediapipe" in blocked[0]
+                        Check("b", "dependencies", Status.FAIL,
+                              fix_dists=("torchvision>=0.9.0", "mediapipe", "numpy")),
+                        Check("c", "dependencies", Status.INFO, fix_dists=("einops",))])
+    assert health.pip_fix_plan(rep) == (["numpy", "mediapipe"], ["torch", "torchvision>=0.9.0"])
+
+
+def test_spec_name():
+    assert health.spec_name("numpy>=1.25") == "numpy"
+    assert health.spec_name("av[extra]==1") == "av"
+    assert health.spec_name("torch") == "torch"
 
 
 def test_disk_headroom_low_and_high(tmp_path):
@@ -503,33 +537,6 @@ def test_disk_headroom_low_and_high(tmp_path):
 
 
 # --- fix planning ---------------------------------------------------------- #
-
-def test_missing_fix_dists_blocks_unwheeled():
-    r = HealthReport()
-    r.add(Check("dep:label:mediapipe", "dependencies", Status.WARN,
-                fix_dists=("mediapipe",)))
-    r.add(Check("dep:acquire:opencv-python", "dependencies", Status.WARN,
-                fix_dists=("opencv-python",)))
-    installable, blocked = health.missing_fix_dists(r, py=(3, 13))
-    assert "opencv-python" in installable
-    assert any("mediapipe" in b for b in blocked)
-
-
-def test_missing_fix_dists_judges_wheels_by_report_target_version():
-    # The report's python_version row is the TARGET interpreter (a picked 3.12 env), even when this
-    # code runs on 3.13. mediapipe must be installable for a 3.12 target, blocked for a 3.13 target -
-    # so the GUI shows the install button on a 3.12 env instead of hiding it.
-    def _rep(ver):
-        r = HealthReport()
-        r.add(Check("python_version", "system", Status.OK, f"Python {ver}"))
-        r.add(Check("dep:label:mediapipe", "dependencies", Status.WARN, fix_dists=("mediapipe",)))
-        return r
-
-    inst12, blk12 = health.missing_fix_dists(_rep("3.12.7"))   # no explicit py -> read from report
-    assert "mediapipe" in inst12 and not blk12
-    inst13, blk13 = health.missing_fix_dists(_rep("3.13.1"))
-    assert "mediapipe" not in inst13 and any("mediapipe" in b for b in blk13)
-
 
 # --- orchestration + render ------------------------------------------------ #
 
@@ -565,7 +572,7 @@ def test_render_report_is_ascii_and_smoke():
 def test_to_dict_shape():
     rep = health.run_health(only={"system"}, prober=ALL_PRESENT)
     d = health.to_dict(rep)
-    assert set(d) == {"checks", "features", "counts", "verdict"}
+    assert set(d) == {"checks", "profiles", "counts", "verdict"}
     assert isinstance(d["checks"], list) and d["checks"]
 
 

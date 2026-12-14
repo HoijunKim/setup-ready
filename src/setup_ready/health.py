@@ -1,11 +1,13 @@
 """Full-system health check for a Python ML workstation (the ``doctor``'s default action).
 
-Answers one question: *can this machine record a session, auto-label it, and train a
-model right now - and if not, what is wrong and how do I fix it?*
+Answers one question: *can this machine run the ML project I care about right now - and if
+not, what is wrong and how do I fix it?* The project is a :mod:`setup_ready.profiles` preset
+(PyTorch, Hugging Face, YOLO, ComfyUI, Whisper, llama.cpp, OpenCV/MediaPipe) or the
+requirements file of any folder.
 
 The torch/CUDA provisioning lives in :mod:`setup_ready.doctor`; this module owns every
-other check and the report model. It is intentionally near-stdlib (only the checked
-libraries are imported, lazily and guarded) so the doctor runs in a bare environment
+other check and the report model. It needs only the stdlib and ``packaging`` (the checked
+libraries are imported lazily and guarded) so the doctor runs in a bare environment
 *before* the project's dependencies are installed.
 
 Design notes (from an adversarial review that ran on the real dev box):
@@ -17,9 +19,6 @@ Design notes (from an adversarial review that ran on the real dev box):
     torch/mediapipe built for numpy<2 imports fine alone then hard-crashes together
     (:func:`check_numpy_abi`), and ``opencv-python-headless`` imports but has no
     ``imshow`` (:func:`check_opencv_gui`).
-  * ``mediapipe`` publishes no wheel for every interpreter (none for 3.13 as of writing),
-    so a stage can be *unreachable now* rather than one ``pip install`` away
-    (:func:`check_interpreter_wheels`); the fix hint must say so.
 
 Every check is a small function that takes an injected probe, so the whole catalog is
 unit-testable with no hardware, no real installs and no network.
@@ -39,7 +38,9 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import winproc
+from packaging.version import InvalidVersion, Version
+
+from . import profiles, winproc
 
 # --------------------------------------------------------------------------- #
 # Result model.                                                               #
@@ -58,7 +59,8 @@ _TAG = {Status.OK: "PASS", Status.INFO: "INFO", Status.WARN: "WARN", Status.FAIL
 
 @dataclass
 class Check:
-    """One diagnostic result. ``feature``/``extra`` drive the rollup and ``--fix``.
+    """One diagnostic result. ``feature`` (a profile id) drives the readiness rollup and
+    ``fix_dists`` the ``--fix`` install.
 
     ``detail`` is the English source string (the CLI renders it verbatim; JSON keeps it as the
     stable API surface). ``detail_key``/``detail_args`` are an OPTIONAL parallel i18n handle: when
@@ -71,8 +73,7 @@ class Check:
     status: Status
     detail: str = ""
     hint: str | None = None
-    feature: str | None = None          # which pipeline stage this dep belongs to
-    extra: str | None = None            # pyproject extra that would install it
+    feature: str | None = None          # the profile id a dependency row belongs to
     fix_dists: tuple[str, ...] = ()     # concrete distributions --fix would install
     detail_key: str | None = None       # i18n key for `detail` (localized surfaces translate it)
     detail_args: dict = field(default_factory=dict)   # format args for detail_key
@@ -162,34 +163,10 @@ def safe_print(text: str, stream=None) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Feature -> dependency table (what each use case needs).                    #
+# Limits.                                                                     #
 # --------------------------------------------------------------------------- #
 
-@dataclass(frozen=True)
-class Feature:
-    name: str
-    dists: tuple[tuple[str, str], ...]   # (distribution name, import name)
-    required: bool = False               # a missing required dep is FAIL, else WARN
-
-
-FEATURES: tuple[Feature, ...] = (
-    Feature("core", (("numpy", "numpy"), ("scipy", "scipy")), required=True),
-    Feature("acquire", (("opencv-python", "cv2"), ("pyserial", "serial"))),
-    Feature("label", (("mediapipe", "mediapipe"), ("opencv-python", "cv2"))),
-    Feature("train", (("torch", "torch"),)),
-)
-
 MIN_PYTHON = (3, 10)
-
-# The dedicated Python 3.12 labeling environment (mediapipe publishes no newer wheel). The
-# doctor's conda/venv remedies create it under these names; check_autolabel_env looks for them.
-AUTOLABEL_CONDA_ENV = "label-py312"
-AUTOLABEL_VENV_DIR = ".venv-label"
-
-
-# Highest CPython (major, minor) each heavy dep publishes a wheel for. Heuristic, kept
-# conservative; used to avoid handing the user a pip command that cannot resolve.
-WHEEL_PY_CEILING = {"mediapipe": (3, 12), "torch": (3, 13)}
 
 LOW_DISK_GB = 2.0
 
@@ -243,51 +220,191 @@ def probe_dep(dist: str, import_name: str) -> DepInfo:
     return DepInfo(dist, import_name, present, version, feature_ok, note)
 
 
-def check_dependencies(prober=probe_dep) -> list[Check]:
-    """One check per (feature, distribution). Deduplicated distributions are probed once."""
+def _local_version(dist: str) -> str | None:
+    try:
+        return ilmd.version(dist)
+    except Exception:
+        return None
+
+
+def spec_name(spec: str) -> str:
+    """The distribution name of a pip argument such as ``numpy>=1.25`` or ``av[extra]``."""
+    return re.split(r"[\s<>=!~\[;@]", spec, maxsplit=1)[0]
+
+
+def _version_ok(version: str | None, minimum: str | None) -> bool:
+    if not minimum or not version:
+        return True
+    try:
+        return Version(version) >= Version(minimum)
+    except InvalidVersion:
+        return True                      # an odd local version string: presence is all we know
+
+
+def _dep_state(pkg, prober, cache):
+    info = cache.get(pkg.dist)
+    if info is None:
+        info = cache[pkg.dist] = prober(pkg.dist, pkg.import_name)
+    present = info.present and info.feature_ok
+    return info, present, present and _version_ok(info.version, pkg.min_version)
+
+
+def _pip_arg(pkg) -> str:
+    return f"{pkg.dist}>={pkg.min_version}" if pkg.min_version else pkg.dist
+
+
+def check_dependencies(profile=None, prober=probe_dep, tool_dirs=()) -> list[Check]:
+    """One row per package of a preset; the overview gets one readiness row per preset instead,
+    so a bare machine is not a wall of 'not installed'. Each distribution is probed once."""
+    profile = profile or profiles.ALL
     cache: dict[str, DepInfo] = {}
-    checks: list[Check] = []
-    for feat in FEATURES:
-        for dist, imp in feat.dists:
-            info = cache.get(imp)
-            if info is None:
-                info = cache[imp] = prober(dist, imp)
-            ok = info.present and info.feature_ok
-            if ok:
-                status = Status.OK
-                detail = f"{dist} {info.version or '?'}"
-                if info.note:
-                    detail += f" ({info.note})"
-                    dkey = "detail.dep_ok_note"
-                    dargs = {"dist": dist, "version": info.version or "?", "note": info.note}
-                else:
-                    dkey = "detail.dep_ok"
-                    dargs = {"dist": dist, "version": info.version or "?"}
-            else:
-                status = Status.FAIL if feat.required else Status.WARN
-                detail = info.note or f"{dist} not installed"
-                dkey = "detail.dep_note" if info.note else "detail.dep_missing"
-                dargs = {"note": info.note} if info.note else {"dist": dist}
-            hint = None
-            fix_dists: tuple[str, ...] = ()
-            if not ok:
-                fix_dists = (dist,)
-                hint = f"pip install {dist}"
-            checks.append(Check(
-                name=f"dep:{feat.name}:{dist}", category="dependencies", status=status,
-                detail=detail, hint=hint, feature=feat.name,
-                fix_dists=fix_dists, detail_key=dkey, detail_args=dargs))
-    return checks
+    if profile.id == profiles.ALL.id:
+        return [_preset_row(p, prober, cache, tool_dirs) for p in profiles.PRESETS]
+    return [_dep_row(profile, pkg, prober, cache) for pkg in profile.packages]
 
 
-def _installed_dists(prober=probe_dep) -> set[str]:
-    present = set()
-    for feat in FEATURES:
-        for dist, imp in feat.dists:
-            if prober(dist, imp).present:
-                present.add(dist)
-    return present
+def _dep_row(profile, pkg, prober, cache) -> Check:
+    info, present, ok = _dep_state(pkg, prober, cache)
+    dist, ver = pkg.dist, info.version or "?"
+    bad = Status.FAIL if pkg.required else Status.WARN
+    hint_key, hint_args = None, {}
+    fix: tuple[str, ...] = ()
+    if ok:
+        status = Status.OK
+        if info.note:
+            detail, dkey = f"{dist} {ver} ({info.note})", "detail.dep_ok_note"
+            dargs = {"dist": dist, "version": ver, "note": info.note}
+        else:
+            detail, dkey, dargs = f"{dist} {ver}", "detail.dep_ok", {"dist": dist, "version": ver}
+        hint = None
+    elif present:                        # installed but older than the project supports
+        status, fix = bad, (_pip_arg(pkg),)
+        detail = f"{dist} {ver} (needs >= {pkg.min_version})"
+        dkey, dargs = "detail.dep_old", {"dist": dist, "version": ver, "min": pkg.min_version}
+        hint = winproc.cmd_text(["pip", "install", "--upgrade", _pip_arg(pkg)])
+    else:
+        status, fix = bad, (_pip_arg(pkg),)
+        detail = info.note or f"{dist} not installed"
+        dkey = "detail.dep_note" if info.note else "detail.dep_missing"
+        dargs = {"note": info.note} if info.note else {"dist": dist}
+        hint = winproc.cmd_text(["pip", "install", _pip_arg(pkg)])
+    if fix and dist in profiles.TORCH_FAMILY:   # a plain PyPI wheel can be CPU-only
+        hint = f"setup-ready --install --packages {dist}"
+        hint_key, hint_args = "hint.torch_family", {"dist": dist}
+    return Check(name=f"dep:{profile.id}:{dist}", category="dependencies", status=status,
+                 detail=detail, hint=hint, feature=profile.id, fix_dists=fix,
+                 detail_key=dkey, detail_args=dargs, hint_key=hint_key, hint_args=hint_args)
 
+
+def _preset_row(preset, prober, cache, tool_dirs) -> Check:
+    required = [pkg for pkg in preset.packages if pkg.required]
+    missing = [pkg for pkg in required if not _dep_state(pkg, prober, cache)[2]]
+    tools = [t for t in preset.tools if not find_tool(t, tool_dirs)]
+    total, have = len(required), len(required) - len(missing)
+    names = ", ".join([pkg.dist for pkg in missing] + [f"{t} (command)" for t in tools])
+    if not names:
+        return Check(f"profile:{preset.id}", "dependencies", Status.OK,
+                     f"ready ({total}/{total} packages)", feature=preset.id,
+                     detail_key="detail.profile_ready", detail_args={"n": total})
+    # INFO, not WARN: an unused preset is not a problem with this machine. The missing packages
+    # ride along as fix_dists for the row's 'set up' action; fix-all ignores INFO rows.
+    return Check(f"profile:{preset.id}", "dependencies", Status.INFO,
+                 f"{have}/{total} packages - missing: {names}",
+                 hint=f"setup-ready --profile {preset.id} --fix", feature=preset.id,
+                 fix_dists=tuple(_pip_arg(pkg) for pkg in missing),
+                 detail_key="detail.profile_missing",
+                 detail_args={"have": have, "total": total, "missing": names},
+                 hint_key="hint.profile_setup", hint_args={"id": preset.id})
+
+
+# Install commands for the command-line tools a preset needs (from each project's README).
+_TOOL_HINTS = {
+    "ffmpeg": {"Windows": "choco install ffmpeg  (or: scoop install ffmpeg)",
+               "Darwin": "brew install ffmpeg", "Linux": "sudo apt install ffmpeg"},
+}
+
+
+def find_tool(name: str, extra_dirs=(), which=shutil.which) -> str | None:
+    """``name`` on PATH, or in ``extra_dirs`` (the target environment's own bin folders: a conda
+    env's ffmpeg lives there and is not on the host PATH)."""
+    return which(name) or (which(name, path=os.pathsep.join(extra_dirs)) if extra_dirs else None)
+
+
+def check_tools(profile, tool_dirs=(), which=shutil.which, system=None) -> list[Check]:
+    out = []
+    for tool in profile.tools:
+        path = find_tool(tool, tool_dirs, which)
+        if path:
+            out.append(Check(f"tool:{tool}", "dependencies", Status.OK, f"{tool} found: {path}",
+                             detail_key="detail.tool_ok", detail_args={"tool": tool, "path": path}))
+            continue
+        hint = _TOOL_HINTS.get(tool, {}).get(system or platform.system(),
+                                             f"install {tool} and put it on PATH")
+        out.append(Check(f"tool:{tool}", "dependencies", Status.FAIL, f"{tool} not found on PATH",
+                         hint=hint, detail_key="detail.tool_missing", detail_args={"tool": tool}))
+    return out
+
+
+def tool_dirs_for(python_exe: str | None) -> tuple[str, ...]:
+    """Folders of an environment that may hold its own executables (venv/conda, any OS)."""
+    if not python_exe:
+        return ()
+    base = os.path.dirname(python_exe)
+    return (base, os.path.join(base, "Scripts"), os.path.join(base, "Library", "bin"),
+            os.path.join(base, "bin"))
+
+
+def check_python_floor(profile, python_version=None) -> Check | None:
+    """WARN when the target Python is older than what the profile's project supports."""
+    floor = profile.min_python
+    v = tuple((python_version or sys.version_info)[:2])
+    if floor is None or v >= floor:
+        return None
+    want, cur = f"{floor[0]}.{floor[1]}", f"{v[0]}.{v[1]}"
+    return Check("python_floor", "system", Status.WARN,
+                 f"this project needs Python >= {want} (target is {cur})",
+                 hint=f"create an environment with Python {want} or newer",
+                 detail_key="detail.python_floor", detail_args={"ver": want, "cur": cur},
+                 hint_key="hint.python_floor", hint_args={"ver": want})
+
+
+def check_requirements(path, version_of=_local_version, marker_env=None) -> list[Check]:
+    """A summary row plus one row per requirement of the project at ``path`` that applies to
+    the target (markers evaluated against ``marker_env``)."""
+    from . import requirements as reqmod
+    try:
+        loaded = reqmod.load(path)
+    except reqmod.RequirementsError as e:
+        return [Check("requirements", "dependencies", Status.FAIL, str(e),
+                      hint="choose a folder with requirements.txt or pyproject.toml",
+                      detail_key="detail.req_error", detail_args={"msg": str(e)},
+                      hint_key="hint.req_error")]
+    results = reqmod.evaluate(loaded, version_of, marker_env)
+    detail = f"{len(results)} requirements from {loaded.source}"
+    if loaded.skipped:
+        detail += f"; {len(loaded.skipped)} not checked (editable / URL / path)"
+    rows = [Check("requirements", "dependencies", Status.INFO, detail,
+                  detail_key="detail.req_summary_skipped" if loaded.skipped
+                  else "detail.req_summary",
+                  detail_args={"n": len(results), "src": loaded.source,
+                               "skipped": len(loaded.skipped)})]
+    for r in results:
+        name, spec = r.requirement.name, reqmod.pip_spec(r.requirement)
+        if r.ok:
+            rows.append(Check(f"req:{name}", "dependencies", Status.OK, f"{name} {r.installed}",
+                              feature=profiles.PROJECT.id, detail_key="detail.dep_ok",
+                              detail_args={"dist": name, "version": r.installed}))
+            continue
+        if r.installed:
+            detail, dkey = f"{name} {r.installed} (needs {r.requirement.specifier})", "detail.req_mismatch"
+            dargs = {"dist": name, "version": r.installed, "spec": str(r.requirement.specifier)}
+        else:
+            detail, dkey, dargs = f"{name} not installed", "detail.dep_missing", {"dist": name}
+        rows.append(Check(f"req:{name}", "dependencies", Status.FAIL, detail,
+                          hint=winproc.cmd_text(["pip", "install", spec]),
+                          feature=profiles.PROJECT.id,
+                          fix_dists=(spec,), detail_key=dkey, detail_args=dargs))
+    return rows
 
 # --------------------------------------------------------------------------- #
 # System checks.                                                              #
@@ -307,31 +424,6 @@ def check_python_version(version_info=None) -> Check:
         hint_args={"ver": f"{MIN_PYTHON[0]}.{MIN_PYTHON[1]}"})
 
 
-def check_interpreter_wheels(py=None, prober=probe_dep, ceilings=WHEEL_PY_CEILING) -> list[Check]:
-    """Warn when a wanted heavy dep has no wheel for the *running* interpreter, so the
-    fix hint isn't a pip command that can never resolve."""
-    py = tuple((py or sys.version_info)[:2])
-    checks: list[Check] = []
-    for dist, ceiling in ceilings.items():
-        imp = dist  # both import names match their dist here
-        if prober(dist, imp).present:
-            continue  # already installed -> no wheel-availability concern
-        if py > ceiling:
-            checks.append(Check(
-                name=f"wheels:{dist}", category="system", status=Status.WARN,
-                detail=f"{dist} has no wheel for Python {py[0]}.{py[1]}",
-                hint=f"use Python {ceiling[0]}.{ceiling[1]} for the "
-                     f"{'acquire+autolabel' if dist == 'mediapipe' else 'train'} stack "
-                     f"(pip cannot resolve {dist} on {py[0]}.{py[1]})",
-                detail_key="detail.wheels_missing",
-                detail_args={"dist": dist, "py": f"{py[0]}.{py[1]}"},
-                hint_key="hint.wheels",
-                hint_args={"ceiling": f"{ceiling[0]}.{ceiling[1]}",
-                           "stack": "acquire+autolabel" if dist == "mediapipe" else "train",
-                           "dist": dist, "py": f"{py[0]}.{py[1]}"}))
-    return checks
-
-
 def check_environment(env=None) -> Check:
     """Report the active Python environment (conda / venv / system) so the user knows where
     installs land. A *shared* environment (conda base, OS system Python, pyenv version) is a
@@ -348,110 +440,6 @@ def check_environment(env=None) -> Check:
                      hint_key="hint.shared_env")
     return Check("environment", "system", Status.OK, detail,
                  detail_key="detail.environment", detail_args=dargs)
-
-
-def _probe_env_python(python_path):
-    """Run a tiny probe in another interpreter: its (major.minor) + whether mediapipe is
-    importable there (find_spec, so mediapipe is not actually imported/initialized). Returns a
-    dict or None if the interpreter is missing/broken."""
-    import subprocess
-    try:
-        out = subprocess.run(
-            winproc.python_c(
-                python_path,
-                "import importlib.util,sys;"
-                "print('%d.%d|%s' % (sys.version_info[0], sys.version_info[1], "
-                "importlib.util.find_spec('mediapipe') is not None))"),
-            capture_output=True, text=True, timeout=30, **winproc.no_window_kwargs())
-    except Exception:
-        return None
-    if out.returncode != 0:
-        return None
-    try:
-        pyver, mp = out.stdout.strip().split("|")
-    except ValueError:
-        return None
-    return {"py": pyver, "mediapipe": mp == "True"}
-
-
-def _autolabel_candidates(root, conda_exe, env_name, venv_dir, environ):
-    """(label, python_path) pairs to probe for a dedicated autolabel env. Covers conda AND
-    micromamba env roots (whose envs live under MAMBA_ROOT_PREFIX, not the binary dir) and the
-    venv both at the project root and the process CWD (the venv remedy creates it CWD-relative)."""
-    home = os.path.expanduser("~")
-
-    def _cpy(prefix):
-        return (os.path.join(prefix, "python.exe") if os.name == "nt"
-                else os.path.join(prefix, "bin", "python"))
-
-    def _vpy(prefix):
-        return (os.path.join(prefix, "Scripts", "python.exe") if os.name == "nt"
-                else os.path.join(prefix, "bin", "python"))
-
-    env_roots = []
-    if conda_exe:                                     # conda/mamba: <install>/envs
-        env_roots.append(os.path.join(os.path.dirname(os.path.dirname(conda_exe)), "envs"))
-    if environ.get("MAMBA_ROOT_PREFIX"):              # micromamba's configured root
-        env_roots.append(os.path.join(environ["MAMBA_ROOT_PREFIX"], "envs"))
-    env_roots.append(os.path.join(home, "micromamba", "envs"))   # micromamba default
-    env_roots.append(os.path.join(home, ".conda", "envs"))       # per-user conda envs
-
-    candidates = [(f"conda env {env_name}", _cpy(os.path.join(er, env_name))) for er in env_roots]
-    for base in (str(root), os.getcwd()):             # venv: project root AND process CWD
-        candidates.append((venv_dir, _vpy(os.path.join(base, venv_dir))))
-
-    seen, uniq = set(), []                            # de-dup identical python paths
-    for label, py in candidates:
-        if py not in seen:
-            seen.add(py)
-            uniq.append((label, py))
-    return uniq
-
-
-def check_autolabel_env(root=None, conda_exe=None, env_name=AUTOLABEL_CONDA_ENV,
-                        venv_dir=AUTOLABEL_VENV_DIR, prober=None, isfile=None,
-                        environ=None) -> Check | None:
-    """Detect a dedicated 3.12 autolabel environment (created by the doctor's conda/venv remedy)
-    and report whether it is ready. This is what makes a successful 'create env' visible: the
-    running interpreter is unchanged, so ``wheels:mediapipe`` stays WARN, but a ready autolabel
-    env shows up here as OK. Scans ALL candidate locations and prefers a ready one over an
-    existing-but-incomplete one. Returns None when no such env exists (no row before creation)."""
-    from .envtype import find_conda
-    root = root if root is not None else find_project_root()
-    conda_exe = conda_exe if conda_exe is not None else find_conda()
-    isfile = isfile or os.path.isfile
-    prober = prober or _probe_env_python
-    environ = os.environ if environ is None else environ
-
-    warn = None                                       # first existing-but-not-ready env, if any
-    for label, py in _autolabel_candidates(root, conda_exe, env_name, venv_dir, environ):
-        if not isfile(py):
-            continue
-        info = prober(py)
-        if info is None:
-            warn = warn or Check("autolabel_env", "system", Status.WARN,
-                                 f"autolabel env '{label}' exists but could not be probed",
-                                 hint="re-run the autolabel env setup",
-                                 detail_key="detail.autolabel_unprobed",
-                                 detail_args={"label": label},
-                                 hint_key="hint.autolabel_setup")
-        elif info["mediapipe"]:                       # ready -> the visible success signal
-            return Check("autolabel_env", "system", Status.OK,
-                         f"autolabel env ready: {label} (Python {info['py']}, mediapipe installed)",
-                         hint=f"target it with  --python {py}",
-                         extra=py,                     # the env python (autolabel self-test target)
-                         detail_key="detail.autolabel_ready",
-                         detail_args={"label": label, "py": info["py"]},
-                         hint_key="hint.target_python", hint_args={"py": py})
-        else:
-            warn = warn or Check("autolabel_env", "system", Status.WARN,
-                                 f"autolabel env '{label}' exists (Python {info['py']}) but "
-                                 "mediapipe is not installed",
-                                 hint="re-run the autolabel env setup to install the stack",
-                                 detail_key="detail.autolabel_no_mediapipe",
-                                 detail_args={"label": label, "py": info["py"]},
-                                 hint_key="hint.autolabel_setup_stack")
-    return warn
 
 
 _NON_ACCEL_EPS = ("CPUExecutionProvider", "AzureExecutionProvider")
@@ -566,8 +554,7 @@ def check_numpy_abi(numpy_major=None, present=None, importer=_try_import) -> Che
                          detail_key="detail.abi_no_numpy")
     deps = ("scipy", "torch", "mediapipe")
     if present is None:
-        installed = _installed_dists()
-        present = {d: d in installed for d in deps}
+        present = {d: probe_dep(d, d).present for d in deps}   # dist == import name here
     if numpy_major < 2:
         return Check("numpy_abi", "dependencies", Status.OK,
                      f"numpy {numpy_major}.x - no cross-package ABI risk",
@@ -827,7 +814,7 @@ def _probe_videowriter():  # pragma: no cover - depends on the opencv/ffmpeg bui
     path = os.path.join(tempfile.gettempdir(),
                         f"setup_ready_vwprobe_{os.getpid()}.mp4")
     try:
-        vw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), 30.0, (64, 64))
+        vw = cv2.VideoWriter(path, cv2.VideoWriter.fourcc(*"mp4v"), 30.0, (64, 64))
         opened = bool(vw.isOpened())
         if opened:
             vw.write(np.zeros((64, 64, 3), np.uint8))
@@ -954,24 +941,26 @@ def find_project_root(start=".") -> str:
 def run_health(root=None, active_probe=False, camera=0, port=None,
                only: set[str] | None = None, prober=probe_dep, dep_prober=None,
                python_version=None, abi_check=True, opencv_dist_lister=None,
-               include_environment=False) -> HealthReport:
-    """Assemble every non-torch check into a report. ``doctor`` adds the gpu/torch
-    section on top. ``only`` filters by category. ``root=None`` auto-detects the
-    project root.
+               include_environment=False, profile=None, requirements=None,
+               version_of=None, marker_env=None, tool_dirs=()) -> HealthReport:
+    """Assemble every non-torch check for ``profile`` (default: the overview) into a report.
+    ``doctor`` adds the gpu/torch section on top. Categories are the profile's, narrowed by
+    ``only``. ``requirements`` (a path) checks that project's declared requirements instead of
+    the profile's packages. ``root=None`` auto-detects the project root.
 
-    Delegation (frozen binary / ``--python``): ``dep_prober`` sources the dependency +
-    system checks from an *external* interpreter (defaults to ``prober``), and
-    ``python_version`` is that interpreter's version. Device and workspace checks always
-    run natively (bundled libraries / real hardware). ``abi_check`` runs the live
-    numpy-ABI import check; disable it when delegating (the target's torch import, probed
-    remotely, already surfaces an ABI break)."""
+    Delegation (frozen binary / ``--python``): ``dep_prober`` / ``version_of`` / ``marker_env``
+    source the dependency checks from an *external* interpreter, ``python_version`` is its
+    version and ``tool_dirs`` its own bin folders. Device and workspace checks always run
+    natively (bundled libraries / real hardware). ``abi_check`` runs the live numpy-ABI import
+    check; disable it when delegating (the remote probe already surfaces an ABI break)."""
     if root is None:
         root = find_project_root()
+    profile = profile or profiles.ALL
     dep_prober = dep_prober or prober
     report = HealthReport()
 
     def want(cat):
-        return only is None or cat in only
+        return cat in profile.categories and (only is None or cat in only)
 
     if want("system"):
         report.add(check_python_version(python_version))
@@ -981,19 +970,25 @@ def run_health(root=None, active_probe=False, camera=0, port=None,
         # not gain a spurious WARN describing the host/bundle.
         if include_environment:
             report.add(check_environment())
-        report.extend(check_interpreter_wheels(py=python_version, prober=dep_prober))
-        if include_environment:                  # a ready autolabel env (local only)
-            aenv = check_autolabel_env(root=root)
-            if aenv is not None:
-                report.add(aenv)
+        floor = check_python_floor(profile, python_version)
+        if floor is not None:
+            report.add(floor)
         report.add(check_stdout_encoding())
     if want("dependencies"):
-        report.extend(check_dependencies(prober=dep_prober))
+        if requirements:
+            report.extend(check_requirements(requirements, version_of or _local_version,
+                                             marker_env))
+        else:
+            report.extend(check_dependencies(profile, dep_prober, tool_dirs))
+            if profile.id != profiles.ALL.id:    # the overview folds tools into its rows
+                report.extend(check_tools(profile, tool_dirs))
         if abi_check:
             report.add(check_numpy_abi())
-        # opencv_dist_lister keeps the dual-build check off the HOST's metadata when
-        # delegating (the dual detection would otherwise describe the wrong interpreter).
-        report.add(check_opencv_gui(prober=dep_prober, dist_lister=opencv_dist_lister))
+        if profile.id == profiles.ALL.id or any(p.dist == "opencv-python"
+                                                for p in profile.packages):
+            # opencv_dist_lister keeps the dual-build check off the HOST's metadata when
+            # delegating (the dual detection would otherwise describe the wrong interpreter).
+            report.add(check_opencv_gui(prober=dep_prober, dist_lister=opencv_dist_lister))
     if want("devices"):
         report.add(check_webcam(active=active_probe, camera=camera, prober=prober))
         report.extend(check_serial(active=active_probe, port=port, prober=prober))
@@ -1004,72 +999,30 @@ def run_health(root=None, active_probe=False, camera=0, port=None,
     if want("workspace"):
         report.add(check_out_writable(root))
         report.add(check_disk_headroom(root))
-    _demote_handled_mediapipe(report)
     return report
 
 
-def _demote_handled_mediapipe(report):
-    """When a dedicated autolabel env (Python 3.12 + mediapipe) is ready, the RUNNING interpreter's
-    missing mediapipe is expected and already handled: demote wheels:mediapipe / dep:label:mediapipe
-    from WARN to INFO so a resolved situation does not drag the overall verdict down. The env-create
-    and pip remedies are gated on the env NOT being ready / the check being WARN, so this is
-    consistent - once demoted, neither remedy is offered."""
-    if any(c.name == "autolabel_env" and c.status is Status.OK for c in report.checks):
-        for c in report.checks:
-            if c.name in ("wheels:mediapipe", "dep:label:mediapipe") and c.status is Status.WARN:
-                c.status = Status.INFO
-                c.hint = "handled by the ready autolabel environment (Python 3.12)"
-                c.hint_key = "hint.mediapipe_handled"
-    return report
+CATEGORIES = profiles.CATEGORIES
 
 
-CATEGORIES = ("system", "dependencies", "gpu/torch", "devices", "workspace")
-
-
-def _report_pyver(report: HealthReport):
-    """The TARGET interpreter's (major, minor) as recorded in the report's python_version check,
-    or None. Lets wheel-blocking be judged against the interpreter the report DESCRIBES (a picked
-    env / delegated --python target) rather than whatever interpreter is running this code - which
-    for the GUI or a frozen binary is a different, often newer Python."""
+def missing_fix_dists(report: HealthReport) -> list[str]:
+    """The pip arguments ``--fix`` would install: every fix_dists entry of a WARN/FAIL check,
+    de-duplicated in order. INFO rows (an unused preset in the overview) are never included."""
+    out: list[str] = []
     for c in report.checks:
-        if c.name == "python_version":
-            m = re.match(r"Python (\d+)\.(\d+)", c.detail)
-            if m:
-                return (int(m.group(1)), int(m.group(2)))
-    return None
+        if c.status in (Status.WARN, Status.FAIL):
+            out += [d for d in c.fix_dists if d not in out]
+    return out
 
 
-def missing_fix_dists(report: HealthReport, py=None,
-                      ceilings=WHEEL_PY_CEILING) -> tuple[list[str], list[str]]:
-    """Return (installable_dists, blocked_notes) for ``--fix``. A dist whose wheel does not exist
-    for the TARGET interpreter is *blocked*, not installable. The target version is taken from an
-    explicit ``py``, else the report's own python_version row, else the running interpreter - so a
-    3.12 target correctly shows mediapipe as installable even when the GUI/app runs on 3.13."""
-    py = tuple((py or _report_pyver(report) or sys.version_info)[:2])
-    installable: list[str] = []
-    blocked: list[str] = []
-    seen = set()
-    for c in report.checks:
-        if c.status not in (Status.WARN, Status.FAIL):
-            continue
-        for dist in c.fix_dists:
-            if dist in seen:
-                continue
-            seen.add(dist)
-            ceiling = ceilings.get(dist)
-            if ceiling and py > ceiling:
-                blocked.append(f"{dist} (no wheel for Python {py[0]}.{py[1]})")
-            else:
-                installable.append(dist)
-    return installable, blocked
-
-
-def pip_fix_plan(report: HealthReport, py=None) -> tuple[list[str], list[str], bool]:
-    """(pip_installable, blocked_notes, torch_wanted) for a generic "install what is missing"
-    fix. torch is never part of it: the right wheel depends on the GPU, so it is routed to the
-    torch provisioner (``--install`` / the torch remedy). Shared by the CLI --fix and the GUI."""
-    installable, blocked = missing_fix_dists(report, py=py)
-    return [d for d in installable if d != "torch"], blocked, "torch" in installable
+def pip_fix_plan(report: HealthReport) -> tuple[list[str], list[str]]:
+    """(pip_installable, torch_family) for a generic "install what is missing" fix. torch and its
+    sibling wheels are never part of a plain pip install: the right wheel depends on the GPU, so
+    they go to the torch provisioner (``--install`` / the torch remedy). Shared by the CLI --fix
+    and the GUI."""
+    wanted = missing_fix_dists(report)
+    torch = [d for d in wanted if spec_name(d) in profiles.TORCH_FAMILY]
+    return [d for d in wanted if d not in torch], torch
 
 
 # --------------------------------------------------------------------------- #
@@ -1096,14 +1049,6 @@ def render_report(report: HealthReport) -> str:
                 L.append(f"        -> {c.hint}")
         L.append("-" * 68)
 
-    rollup = report.feature_rollup()
-    if rollup:
-        L.append("feature readiness")
-        for feat, status, _members in rollup:
-            word = "READY" if status is Status.OK else _TAG[status]
-            L.append(f"  {feat:<10} {word}")
-        L.append("-" * 68)
-
     counts = report.counts()
     L.append(f"summary: {counts[Status.OK]} pass, {counts[Status.WARN]} warn, "
              f"{counts[Status.FAIL]} fail, {counts[Status.INFO]} info")
@@ -1125,13 +1070,13 @@ def _json_args(args: dict) -> dict:
 def to_dict(report: HealthReport) -> dict:
     def one(c: Check):
         return {"name": c.name, "category": c.category, "status": c.status.value,
-                "detail": c.detail, "hint": c.hint, "feature": c.feature, "extra": c.extra,
+                "detail": c.detail, "hint": c.hint, "feature": c.feature,
                 "fix_dists": list(c.fix_dists),
                 "detail_key": c.detail_key, "detail_args": _json_args(c.detail_args),
                 "hint_key": c.hint_key, "hint_args": _json_args(c.hint_args)}
     return {
         "checks": [one(c) for c in report.checks],
-        "features": {f: s.value for f, s, _ in report.feature_rollup()},
+        "profiles": {f: s.value for f, s, _ in report.feature_rollup()},
         "counts": {s.value: n for s, n in report.counts().items()},
         "verdict": report.worst().value,
     }
@@ -1145,7 +1090,7 @@ def report_from_dict(d: dict) -> HealthReport:
         report.add(Check(
             name=c["name"], category=c["category"], status=Status(c["status"]),
             detail=c.get("detail") or "", hint=c.get("hint"), feature=c.get("feature"),
-            extra=c.get("extra"), fix_dists=tuple(c.get("fix_dists") or ()),
+            fix_dists=tuple(c.get("fix_dists") or ()),
             detail_key=c.get("detail_key"), detail_args=dict(c.get("detail_args") or {}),
             hint_key=c.get("hint_key"), hint_args=dict(c.get("hint_args") or {})))
     return report

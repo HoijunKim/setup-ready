@@ -46,7 +46,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from . import envprobe, health, winproc
+from . import envprobe, health, profiles, winproc
 
 WHL_BASE = "https://download.pytorch.org/whl/"
 CPU_INDEX_URL = WHL_BASE + "cpu"
@@ -551,7 +551,7 @@ def build_plan(state: dict, packages: list[str], use_ltt: bool = False,
     if use_ltt:
         for cmd in ltt_install_commands(packages, osi["python_exe"]):
             plan.primary.append(Action(
-                step="install-torch (light-the-torch)", command=" ".join(cmd), argv=cmd,
+                step="install-torch (light-the-torch)", command=winproc.cmd_text(cmd), argv=cmd,
                 rationale="ltt auto-detects the driver and picks a compatible wheel."))
     else:
         cmd = pip_install_command(rec["index_url"], packages, osi["python_exe"])
@@ -565,7 +565,7 @@ def build_plan(state: dict, packages: list[str], use_ltt: bool = False,
             rationale += ("  [manual: a working CUDA torch is already installed; this cpu "
                           "wheel would downgrade it - run only if you really want CPU]")
         plan.primary.append(Action(
-            step=f"install-torch ({rec['channel']})", command=" ".join(cmd), argv=cmd,
+            step=f"install-torch ({rec['channel']})", command=winproc.cmd_text(cmd), argv=cmd,
             rationale=rationale, manual=downgrade))
 
     # 2. Driver guidance (instruct, do not auto) when no usable GPU was found
@@ -794,7 +794,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="actively open devices (webcam / --port serial) instead of just "
                         "enumerating them")
     p.add_argument("--fix", action="store_true",
-                   help="pip-install the missing feature dependencies (opt-in)")
+                   help="pip-install the missing dependencies of the profile (opt-in)")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--profile", default=profiles.DEFAULT,
+                       choices=[i for i in profiles.ids() if i != profiles.PROJECT.id],
+                       help="check what one project needs (default: all = an overview of "
+                            "every preset)")
+    which.add_argument("--requirements", metavar="PATH", default=None,
+                       help="check the requirements.txt / pyproject.toml of a project folder "
+                            "(or that file) against the target interpreter")
     p.add_argument("--strict", action="store_true",
                    help="exit non-zero on warnings too, not just failures")
     p.add_argument("--only", nargs="+", metavar="CATEGORY",
@@ -842,7 +850,7 @@ def torch_checks(state: dict) -> list:
         out.append(Check("gpu_driver", "gpu/torch", Status.INFO,
                          "no NVIDIA GPU/driver detected (CPU build is fine)"))
 
-    reco_cmd = " ".join(pip_install_command(rec["index_url"], ["torch"], osi["python_exe"]))
+    reco_cmd = winproc.cmd_text(pip_install_command(rec["index_url"], ["torch"], osi["python_exe"]))
     if t.get("import_error"):
         out.append(Check("torch_build", "gpu/torch", Status.WARN,
                          f"torch is installed but fails to import: {t['import_error']}",
@@ -916,11 +924,11 @@ def is_frozen() -> bool:
 def _install_python_hint() -> str:
     system = platform.system()
     if system == "Windows":
-        return ("install Python 3.12 from python.org, or: "
-                "winget install -e --id Python.Python.3.12")
+        return ("install Python from python.org, or: "
+                "winget install -e --id Python.Python.3.13")
     if system == "Darwin":
-        return "install Python 3.12 (brew install python@3.12, or python.org)"
-    return "install Python 3.12 (e.g. your distro's python3.12 package, or python.org)"
+        return "install Python (brew install python@3.13, or python.org)"
+    return "install Python 3.10+ (your distro's python3 package, or python.org)"
 
 
 def _only_intersect(only, allowed):
@@ -959,24 +967,34 @@ def _delegated_numpy_abi(probe):
                      f"{', '.join(other_broken)}",
                      hint="reinstall the package on the target",
                      hint_key="hint.abi_target_reinstall")
+    tested = list(abi.get("tested") or []) + (["torch"] if t.get("installed") else [])
+    if not tested:                       # never claim packages that are not there import cleanly
+        return Check("numpy_abi", "dependencies", Status.OK,
+                     f"numpy {major}.x - no ABI-linked dependency installed to check",
+                     detail_key="detail.abi_none", detail_args={"major": major})
     return Check("numpy_abi", "dependencies", Status.OK,
-                 f"numpy {major}.x on target - scipy/torch import cleanly")
+                 f"numpy {major}.x - {', '.join(tested)} import cleanly",
+                 detail_key="detail.abi_clean", detail_args={"major": major, "deps": ", ".join(tested)})
 
 
-def _delegated_report(active_probe, camera, port, only, target_exe, probe):
+def _delegated_report(active_probe, camera, port, only, target_exe, probe, profile=None,
+                      requirements=None):
     """Build the report when the Python-env checks target an external interpreter
     (frozen binary or --python). Host/device/workspace checks run natively."""
     from .health import Check, Status
 
+    profile = profiles.PROJECT if requirements else (profile or profiles.ALL)
+    only = _profile_only(profile, only)
+
     def want(cat):
-        return only is None or cat in only
+        return cat in only
 
     if target_exe is None or probe is None:
         # No usable target: run host/device/workspace natively, and report the Python-env
         # sections as "install / pass a valid Python" - never leak the binary's own bundled
         # interpreter as if it were the target's.
         report = health.run_health(active_probe=active_probe, camera=camera,
-                                   port=port,
+                                   port=port, profile=profile,
                                    only=_only_intersect(only, {"devices", "workspace"}))
         if want("system"):
             if target_exe is None:
@@ -992,7 +1010,7 @@ def _delegated_report(active_probe, camera, port, only, target_exe, probe):
         if want("dependencies") or want("gpu/torch"):
             report.add(Check("python_pipeline", "gpu/torch", Status.WARN,
                              "cannot check the Python deps/torch - no usable target",
-                             hint="install Python 3.12 then re-run, or pass a valid --python",
+                             hint="install Python (3.11+ recommended) then re-run, or pass a valid --python",
                              hint_key="hint.install_python_then"))
         return report
 
@@ -1000,7 +1018,11 @@ def _delegated_report(active_probe, camera, port, only, target_exe, probe):
     pyver = envprobe.target_version_tuple(probe)
     report = health.run_health(active_probe=active_probe, camera=camera, port=port,
                                only=only, dep_prober=dep_prober, python_version=pyver,
-                               abi_check=False, opencv_dist_lister=lambda: set())
+                               abi_check=False, opencv_dist_lister=lambda: set(),
+                               profile=profile, requirements=requirements,
+                               version_of=envprobe.version_of_from(probe),
+                               marker_env=envprobe.markers_from(probe),
+                               tool_dirs=health.tool_dirs_for(target_exe))
     if want("dependencies"):
         report.add(_delegated_numpy_abi(probe))
     if want("system"):
@@ -1019,23 +1041,34 @@ def _delegated_report(active_probe, camera, port, only, target_exe, probe):
         # (which also runs in the target). Previously this row vanished for delegated targets, so the
         # scan looked clean while the self-test reported onnxruntime missing.
         report.add(health.check_accelerators(python_exe=target_exe))
+        if profile.min_vram_gb:
+            report.add(vram_check(state, profile.min_vram_gb))
     return report
 
 
-def build_local_report(probe=False, camera=0, port=None, only=None):
+def build_local_report(probe=False, camera=0, port=None, only=None, profile=None,
+                       requirements=None):
     """Compose the full local (non-delegating) health report: health.run_health() + the
     gpu/torch section from detect(). For a NORMAL (non-frozen) interpreter only: it probes
     ``sys.executable`` (check_accelerators / torch), which under a frozen binary would exec the
     app itself. Callers that can run frozen (the GUI) must use ``build_report`` instead."""
+    profile = profiles.PROJECT if requirements else (profile or profiles.ALL)
+    only = _profile_only(profile, only)
     report = health.run_health(active_probe=probe, camera=camera, port=port, only=only,
-                               include_environment=not getattr(sys, "frozen", False))
-    if only is None or "gpu/torch" in only:
-        report.extend(torch_checks(detect()))
+                               include_environment=not getattr(sys, "frozen", False),
+                               profile=profile, requirements=requirements,
+                               tool_dirs=health.tool_dirs_for(sys.executable))
+    if "gpu/torch" in only:
+        state = detect()
+        report.extend(torch_checks(state))
         report.add(health.check_accelerators())    # GPU/NPU via ONNX Runtime (any vendor)
+        if profile.min_vram_gb:
+            report.add(vram_check(state, profile.min_vram_gb))
     return report
 
 
-def build_report(probe=False, camera=0, port=None, only=None, python=None):
+def build_report(probe=False, camera=0, port=None, only=None, python=None, profile=None,
+                 requirements=None):
     """Frozen/GUI-safe health report. Delegates the Python-env (dependency / torch / accelerator)
     checks to an EXTERNAL interpreter when ``python`` is given OR when running as a frozen binary -
     whose ``sys.executable`` is the app itself, so probing it with ``[sys.executable, '-c', ...]``
@@ -1051,16 +1084,59 @@ def build_report(probe=False, camera=0, port=None, only=None, python=None):
     that import would take the window down with it."""
     if python and python == sys.executable:
         python = None                              # the running interpreter: scan it locally
+    profile = profiles.PROJECT if requirements else (profile or profiles.ALL)
     if not (python or is_frozen()):
-        return isolated_local_report(probe, camera, port, only)
-    target_exe, eprobe = envprobe.resolve_target_python(explicit=python)
-    return _delegated_report(probe, camera, port, only, target_exe, eprobe)
+        return isolated_local_report(probe, camera, port, only, profile=profile,
+                                     requirements=requirements)
+    target_exe, eprobe = envprobe.resolve_target_python(
+        explicit=python, extra=requirement_names(requirements))
+    return _delegated_report(probe, camera, port, only, target_exe, eprobe, profile, requirements)
+
+
+def requirement_names(path) -> tuple[str, ...]:
+    """The distribution names a requirements path declares (empty when it cannot be read - the
+    report's own requirements row then carries the error)."""
+    if not path:
+        return ()
+    from . import requirements as reqmod
+    try:
+        return tuple(r.name for r in reqmod.load(path).requirements)
+    except reqmod.RequirementsError:
+        return ()
+
+
+def vram_check(state: dict, min_gb: float):
+    """WARN when the largest NVIDIA GPU has less memory than the profile's project needs."""
+    from .health import Check, Status
+    sizes = []
+    for g in (state.get("gpu") or {}).get("gpus") or []:
+        m = re.match(r"\s*(\d+)", str(g.get("memory_total") or ""))
+        if m:
+            sizes.append(int(m.group(1)) / 1024)          # nvidia-smi reports MiB
+    if not sizes:
+        return Check("vram", "gpu/torch", Status.INFO, "GPU memory unknown (no NVIDIA GPU reported)",
+                     detail_key="detail.vram_unknown")
+    gb = max(sizes)
+    if gb >= min_gb:
+        return Check("vram", "gpu/torch", Status.OK, f"{gb:.1f} GB GPU memory",
+                     detail_key="detail.vram_ok", detail_args={"gb": f"{gb:.1f}"})
+    return Check("vram", "gpu/torch", Status.WARN,
+                 f"{gb:.1f} GB GPU memory (this project wants >= {min_gb:g} GB)",
+                 hint="use the project's low-VRAM mode, or a GPU with more memory",
+                 detail_key="detail.vram_low", detail_args={"gb": f"{gb:.1f}", "min": f"{min_gb:g}"},
+                 hint_key="hint.vram_low")
+
+
+def _profile_only(profile, only):
+    cats = set(profile.categories)
+    return cats if only is None else cats & set(only)
 
 
 ISOLATED_SCAN_TIMEOUT = 600   # seconds; covers nvidia-smi + webcam/serial probes on a slow box
 
 
-def isolated_local_report(probe=False, camera=0, port=None, only=None, runner=subprocess.run):
+def isolated_local_report(probe=False, camera=0, port=None, only=None, runner=subprocess.run,
+                          profile=None, requirements=None):
     """:func:`build_local_report`, computed by ``python -m setup_ready.doctor --json`` in a child
     of this same interpreter and rebuilt from its JSON. Raises RuntimeError when the child does
     not produce a report (its stderr tail is in the message)."""
@@ -1069,8 +1145,12 @@ def isolated_local_report(probe=False, camera=0, port=None, only=None, runner=su
         cmd.append("--probe")
     if port:
         cmd += ["--port", port]
+    if requirements:
+        cmd += ["--requirements", os.path.abspath(requirements)]
+    elif profile is not None and profile.id != profiles.DEFAULT:
+        cmd += ["--profile", profile.id]
     if only:
-        cmd += ["--only", *sorted(only)]
+        cmd += ["--only", *sorted(only)]           # last: nargs="+" swallows what follows
     p = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                timeout=ISOLATED_SCAN_TIMEOUT, env=envprobe.child_env(),
                **winproc.no_window_kwargs())
@@ -1087,14 +1167,18 @@ def _run_health_check(args) -> int:
     delegating = bool(args.python) or is_frozen()
     pyver = None
     target_exe: str | None
+    reqs = getattr(args, "requirements", None)
+    profile = profiles.get(getattr(args, "profile", None))
 
     if not delegating:
-        report = build_local_report(args.probe, args.camera, args.port, only)
+        report = build_local_report(args.probe, args.camera, args.port, only, profile, reqs)
         target_exe = sys.executable
     else:
-        target_exe, probe = envprobe.resolve_target_python(explicit=args.python)
+        target_exe, probe = envprobe.resolve_target_python(explicit=args.python,
+                                                           extra=requirement_names(reqs))
         pyver = envprobe.target_version_tuple(probe)
-        report = _delegated_report(args.probe, args.camera, args.port, only, target_exe, probe)
+        report = _delegated_report(args.probe, args.camera, args.port, only, target_exe, probe,
+                                   profile, reqs)
 
     if args.json:
         print(json.dumps(health.to_dict(report), indent=2, ensure_ascii=True))
@@ -1105,32 +1189,39 @@ def _run_health_check(args) -> int:
     if args.fix:
         # a delegated target without a clean probe is not a valid pip target
         fix_target = None if (delegating and pyver is None) else target_exe
-        if _run_fix(args, report, python_exe=fix_target, python_version=pyver) != 0:
+        if _run_fix(args, report, python_exe=fix_target) != 0:
             rc = 1                             # a failed --fix install must not exit 0
     return rc
 
 
-def _run_fix(args, report, python_exe=None, python_version=None) -> int:
-    """Opt-in: pip-install the missing (installable) feature dependencies into
-    ``python_exe`` (the resolved target interpreter, never the frozen binary). Wheel
-    availability is judged against ``python_version`` (the target's, not this process's),
-    so a dep with no wheel for the target is blocked, not retried. All progress (and pip's
-    own output) goes to stderr so stdout stays a clean report - critical under --json.
-    torch is left to --install so the correct GPU wheel is chosen.
+def torch_index_url(state=None) -> str | None:
+    """The wheel index of the recommended torch build for this machine (None: plain PyPI)."""
+    state = state or detect()
+    return (state.get("recommended") or {}).get("index_url")
+
+
+def _run_fix(args, report, python_exe=None) -> int:
+    """Opt-in: pip-install the missing dependencies of the report's WARN/FAIL rows into
+    ``python_exe`` (the resolved target interpreter, never the frozen binary). torch-family
+    packages go first, from the GPU-matched wheel index (a package that depends on torch would
+    otherwise pull the CPU-only PyPI build). All progress (and pip's own output) goes to stderr
+    so stdout stays a clean report - critical under --json.
 
     Returns pip's exit code, or 0 when nothing was run (nothing to do, declined, dry-run)."""
     log = sys.stderr
     if not python_exe:
-        print("[fix] no target Python found to install into - install Python 3.12 first "
+        print("[fix] no target Python found to install into - install Python first "
               "(or pass --python PATH).", file=log)
         return 0
-    installable, blocked, torch_wanted = health.pip_fix_plan(report, py=python_version)
-    for b in blocked:
-        print(f"[fix] cannot install {b}", file=log)
-    if torch_wanted:
-        print("[fix] torch is skipped here - use `--install` for the correct GPU wheel.",
-              file=log)
-    if not installable:
+    installable, torch_family = health.pip_fix_plan(report)
+    steps = []
+    if torch_family:
+        url = torch_index_url()
+        steps.append([python_exe, "-m", "pip", "install", "--upgrade", *torch_family,
+                      *(["--index-url", url] if url else [])])
+    if installable:
+        steps.append([python_exe, "-m", "pip", "install", "--upgrade", *installable])
+    if not steps:
         print("[fix] nothing to install.", file=log)
         return 0
 
@@ -1141,22 +1232,31 @@ def _run_fix(args, report, python_exe=None, python_version=None) -> int:
     else:
         print(f"[fix] installing into the target interpreter {python_exe}", file=log)
 
-    cmd = [python_exe, "-m", "pip", "install", "--upgrade", *installable]
-    print("\n$ " + " ".join(cmd), file=log)
+    for cmd in steps:
+        print("\n$ " + winproc.cmd_text(cmd), file=log)
     if getattr(args, "dry_run", False):           # --dry-run: print, never install/prompt
         print("[fix] dry-run: not installed.", file=log)
         return 0
     if not args.yes and not _confirm("Run this install? [y/N] ", stream=log):
         print("Aborted.", file=log)
         return 0
+    for cmd in steps:
+        rc = _run_pip(cmd, log)
+        if rc != 0:
+            return rc
+    print("Done - re-run the doctor to confirm.", file=log)
+    return 0
+
+
+def _run_pip(cmd, log) -> int:
     try:
         rc = subprocess.call(cmd, stdout=_child_stdout(), env=envprobe.child_env(),
                              **winproc.no_window_kwargs())
     except OSError as e:                          # target interpreter vanished / not executable
         print(f"[fix] could not run pip: {e}", file=log)
         return 127
-    print("Done - re-run the doctor to confirm." if rc == 0
-          else "pip install failed; see the resolver error above.", file=log)
+    if rc != 0:
+        print("pip install failed; see the resolver error above.", file=log)
     return rc
 
 
@@ -1166,7 +1266,7 @@ def _retarget_state(state: dict, explicit_python: str | None) -> int:
     against. Returns 0, or 2 when there is no usable target."""
     target_exe, probe = envprobe.resolve_target_python(explicit=explicit_python)
     if target_exe is None:
-        print("no target Python found to install torch into; install Python 3.12 "
+        print("no target Python found to install torch into; install Python "
               "first (or pass --python PATH).", file=sys.stderr)
         return 2
     if probe is None:
@@ -1250,7 +1350,7 @@ def _verify_target(args) -> int:
     target instead and report its torch/CUDA state."""
     exe, probe = envprobe.resolve_target_python(explicit=args.python)
     if exe is None:
-        print("no target Python found to verify; install Python 3.12 or pass --python.",
+        print("no target Python found to verify; install Python or pass --python.",
               file=sys.stderr)
         return 2
     if probe is None:

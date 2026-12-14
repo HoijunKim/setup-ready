@@ -14,17 +14,11 @@ def test_available_tests_target_the_given_interpreter():
 
 def test_available_tests_skip_when_frozen_with_no_target(monkeypatch):
     # A frozen binary's sys.executable is the app; a self-test against it would relaunch the GUI.
-    # With no real interpreter, the interpreter-workload tests are skipped (autolabel stands alone).
+    # With no real interpreter, every interpreter-workload test is skipped.
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     rep = HealthReport()
     rep.add(Check("webcam", "devices", Status.OK, "camera ok"))
-    rep.add(Check("autolabel_env", "system", Status.OK, "ready",
-                  extra=r"C:\envs\label\python.exe"))
-    tests = selftest.available_tests(rep)                 # defaults to the frozen app -> None target
-    ids = {t.id for t in tests}
-    assert "cpu" not in ids and "accelerator" not in ids and "gpu" not in ids and "camera" not in ids
-    assert "autolabel" in ids                             # targets the env's own python (ae.extra)
-    assert all(t.argv[0] != sys.executable for t in tests)
+    assert selftest.available_tests(rep) == []           # defaults to the frozen app -> None target
 
 
 def _rep(*checks):
@@ -44,8 +38,6 @@ def test_builders_target_and_id():
     assert selftest.gpu_test("PY").argv[:2] == ["PY", "-c"] and selftest.gpu_test("PY").id == "gpu"
     assert selftest.cpu_test("PY").id == "cpu"
     assert selftest.camera_test("PY").id == "camera"
-    at = selftest.autolabel_test("ENVPY")
-    assert at.id == "autolabel" and at.argv[0] == "ENVPY"
 
 
 def test_available_gpu_only_with_cuda_build():
@@ -75,15 +67,6 @@ def test_available_camera_gated_on_webcam():
     assert "camera" in [t.id for t in selftest.available_tests(ok)]
     bad = _rep(Check("webcam", "devices", Status.FAIL, "no camera"))
     assert "camera" not in [t.id for t in selftest.available_tests(bad)]
-
-
-def test_available_autolabel_uses_env_python_from_extra():
-    ready = _rep(Check("autolabel_env", "system", Status.OK, "ready", extra="/env/py"))
-    at = next(t for t in selftest.available_tests(ready) if t.id == "autolabel")
-    assert at.argv[0] == "/env/py"
-    # no env python -> no autolabel test
-    noextra = _rep(Check("autolabel_env", "system", Status.OK, "ready"))
-    assert "autolabel" not in [t.id for t in selftest.available_tests(noextra)]
 
 
 def test_cpu_test_always_offered():

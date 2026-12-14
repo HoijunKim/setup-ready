@@ -8,8 +8,8 @@ from typing import Any
 
 from PySide6 import QtCore
 
-from . import i18n, remedies, winproc
-from .gui_model import _find_py312, _rmtree_venv, _terminate_tree
+from . import remedies, winproc
+from .gui_model import _rmtree_venv, _terminate_tree
 
 
 class CheckWorker(QtCore.QThread):
@@ -17,10 +17,12 @@ class CheckWorker(QtCore.QThread):
     done = QtCore.Signal(object)     # HealthReport
     failed = QtCore.Signal(str)
 
-    def __init__(self, probe=False, target_python=None):
+    def __init__(self, probe=False, target_python=None, profile=None, requirements=None):
         super().__init__()
         self.probe = probe
         self.target_python = target_python     # the interpreter to scan (None -> auto/local)
+        self.profile = profile                 # profiles.Profile to check (None -> overview)
+        self.requirements = requirements       # project folder/file for the project profile
 
     def run(self):
         try:
@@ -31,7 +33,9 @@ class CheckWorker(QtCore.QThread):
             # in an infinite window loop. `target_python` is the top-bar env pick, so the frozen
             # app scans the interpreter the user chose (its .venv, a conda env, ...) rather than
             # an arbitrary auto-resolved one.
-            self.done.emit(doctor.build_report(probe=self.probe, python=self.target_python))
+            self.done.emit(doctor.build_report(probe=self.probe, python=self.target_python,
+                                               profile=self.profile,
+                                               requirements=self.requirements))
         except Exception as e:       # never let a worker error crash the app
             self.failed.emit(f"{type(e).__name__}: {e}")
 
@@ -66,7 +70,7 @@ class _SubprocessWorker(QtCore.QThread):
         if self._runner is not None:                 # test seam
             return self._runner(cmd, self._emit)
         import subprocess
-        self._emit("$ " + " ".join(cmd))
+        self._emit("$ " + winproc.cmd_text(cmd))
         rc = 1
         # start a new process group/session so cancel() can kill the whole tree (a
         # conda-run wrapper spawns pip as a child that must die with it).
@@ -101,55 +105,17 @@ class _SubprocessWorker(QtCore.QThread):
         return rc
 
 class RemedyWorker(_SubprocessWorker):
-    """Run a subprocess-based remedy (pip / torch / winget / venv / conda), streaming output."""
+    """Run a subprocess-based remedy (pip / torch / winget), streaming output."""
     finished_rc = QtCore.Signal(int)
 
-    def __init__(self, remedy, runner=None, lang="en"):
+    def __init__(self, remedy, runner=None):
         super().__init__(runner)
         self.remedy = remedy
-        self.lang = lang         # snapshot: lang actions are disabled while a remedy runs, so it
-                                 # cannot change mid-op; i18n.tr is pure, safe to call off-thread
-
-    def _run_venv_label(self):
-        py312 = _find_py312()
-        if not py312:
-            self.line.emit(i18n.tr("remedy.no_py312_action", self.lang))
-            return 1
-        if self._cancelled:
-            return 1
-        create, install = remedies.venv_label_steps(py312)
-        rc = self._stream(create)
-        if rc != 0 or self._cancelled:
-            return rc or 1
-        rc = self._stream(install)
-        if rc == 0:
-            self.line.emit(i18n.tr("remedy.venv_ready", self.lang,
-                                   dir=remedies.label_venv_dir(), py=install[0]))
-        return rc
-
-    def _run_conda_label(self):
-        conda = self.remedy.conda_exe or "conda"     # full path when conda is off-PATH
-        create, install = remedies.conda_label_steps(conda)
-        # The create is best-effort - an already-existing env makes it fail harmlessly and the
-        # install below still runs into that env, so the remedy is safely re-runnable. Success
-        # is judged by the install rc (`python -m pip` targets the env's own pip).
-        self._stream(create)
-        if self._cancelled:
-            return 1
-        rc = self._stream(install)
-        if rc == 0:
-            self.line.emit(i18n.tr("remedy.conda_ready", self.lang,
-                                   env=remedies.LABEL_CONDA_ENV))
-        return rc
 
     def run(self):
         rc = 1
         try:
-            if self.remedy.kind == remedies.VENV_LABEL:
-                rc = self._run_venv_label()
-            elif self.remedy.kind == remedies.CONDA_ENV:
-                rc = self._run_conda_label()
-            elif self.remedy.kind == remedies.TORCH:
+            if self.remedy.kind == remedies.TORCH:
                 rc = self._run_torch()
             else:
                 rc = self._stream(list(self.remedy.argv or []))
@@ -162,17 +128,16 @@ class RemedyWorker(_SubprocessWorker):
         provisioner logic (doctor.detect -> recommended wheel) runs HERE, where setup-ready is
         available, and pip installs into the target - so the target env does NOT need setup-ready."""
         from . import doctor
-        cmd = list(self.remedy.argv or [])           # [target_py, -m, pip, install, --upgrade, torch]
+        cmd = list(self.remedy.argv or [])     # [target_py, -m, pip, install, --upgrade, torch...]
         if not cmd:
             return 1
-        state = doctor.detect()                      # host GPU/driver -> recommended wheel index
-        url = (state.get("recommended") or {}).get("index_url")
+        url = doctor.torch_index_url()               # host GPU/driver -> recommended wheel index
         if url and "--index-url" not in cmd:
             cmd += ["--index-url", url]              # e.g. the CUDA 12.x wheel channel
         return self._stream(cmd)
 
 class TestWorker(_SubprocessWorker):
-    """Run a functional self-test (real GPU/CPU/camera/autolabel workload) and report the
+    """Run a functional self-test (real GPU/CPU/camera workload) and report the
     parsed pass/fail result. The workload prints a SRTEST marker that selftest.parse_result
     turns into (ok, detail)."""
     result = QtCore.Signal(object)                   # (test_id, ok_or_none, detail)

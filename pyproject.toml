@@ -32,7 +32,10 @@ classifiers = [
     "Topic :: System :: Installation/Setup",
     "Topic :: Utilities",
 ]
-dependencies = []
+dependencies = [
+    "packaging>=22",                       # requirement / version parsing for the checks
+    'tomli>=1.1; python_version < "3.11"',  # pyproject.toml reading (stdlib tomllib on 3.11+)
+]
 
 [project.urls]
 Homepage = "https://github.com/HoijunKim/setup-ready"

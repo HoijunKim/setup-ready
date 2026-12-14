@@ -26,9 +26,9 @@ jobs:
         run: python -m mypy
 
   test:
-    # Cross-OS + version matrix: this is a Windows-first tool built around the 3.13/mediapipe
-    # dead end, so Windows path handling, subprocess, atomic writes and the 3.13 detection MUST
-    # be exercised in CI - not only on the maintainer's box. [gui] is installed so the ~160
+    # Cross-OS + version matrix: Windows path handling, subprocess, atomic writes and the
+    # per-interpreter probes MUST be exercised in CI - not only on the maintainer's box.
+    # [gui] is installed so the ~160
     # offscreen Qt tests actually run (they self-skip only when PySide6 is truly absent).
     strategy:
       fail-fast: false

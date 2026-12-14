@@ -23,8 +23,8 @@ import shutil
 import subprocess
 import sys
 
-from . import winproc
-from .health import FEATURES, DepInfo
+from . import profiles, winproc
+from .health import DepInfo
 
 # Extract an interpreter path (which may contain spaces, e.g. "C:\Program Files\...") from
 # a `py -0p` launcher line - splitting on whitespace corrupts such paths.
@@ -34,21 +34,21 @@ _PYPATH_RE = re.compile(r'([A-Za-z]:\\[^\r\n]*?python(?:w)?\.exe|\\\\[^\r\n]*?py
 MIN_PYTHON = (3, 10)
 
 
-def probe_dists() -> list[tuple[str, str]]:
-    """(distribution, import name) for every dependency in health.FEATURES, de-duplicated in
-    order. The child probe script below is generated from this, so the two cannot drift."""
-    seen: dict[str, str] = {}
-    for feat in FEATURES:
-        for dist, imp in feat.dists:
-            seen.setdefault(dist, imp)
-    return list(seen.items())
+def probe_dists(extra=()) -> list[tuple[str, str | None]]:
+    """(distribution, import name) for every preset package, then ``extra`` distribution names
+    (a project's requirements: no import name, judged by installed metadata only). The child
+    probe script is generated from this, so the two cannot drift."""
+    dists: list[tuple[str, str | None]] = list(profiles.probe_packages())
+    known = {d for d, _ in dists}
+    dists += [(d, None) for d in extra if d not in known]
+    return dists
 
 
 _MARKER = "SETUP_READY_PROBE:"
 
 # Self-contained script run INSIDE the target interpreter (which does not have setup-ready
 # installed). Mirrors health.probe_dep + doctor.detect_torch, emitting one JSON line.
-PROBE_SRC = r'''
+_PROBE_TEMPLATE = r'''
 import importlib, importlib.util, json, sys
 try:
     import importlib.metadata as _md
@@ -64,6 +64,9 @@ def ver(dist):
         return None
 
 def dep(dist, imp):
+    if imp is None:                    # a requirement: installed metadata is the whole answer
+        v = ver(dist)
+        return {"present": v is not None, "version": v, "feature_ok": True, "note": ""}
     try:
         present = importlib.util.find_spec(imp) is not None
     except Exception:
@@ -118,24 +121,50 @@ def numpy_abi():
         import numpy
         major = int(str(numpy.__version__).split(".")[0])
     except Exception:
-        return {"numpy_major": None, "broken": []}
-    broken = []
+        return {"numpy_major": None, "broken": [], "tested": []}
+    broken, tested = [], []
     if major >= 2:
         for name in ("scipy", "mediapipe"):  # numpy-linked; torch is covered by torch_state
             try:
                 if importlib.util.find_spec(name) is not None:
+                    tested.append(name)
                     importlib.import_module(name)
             except Exception as e:
                 broken.append(name + ": " + (str(e).splitlines() or [""])[0][:80])
-    return {"numpy_major": major, "broken": broken}
+    return {"numpy_major": major, "broken": broken, "tested": tested}
+
+def markers():
+    # PEP 508 environment of THIS interpreter (what packaging.markers.default_environment builds)
+    try:
+        import os, platform
+        impl = sys.implementation
+        iv = "%d.%d.%d" % impl.version[:3]
+        return {"implementation_name": impl.name, "implementation_version": iv,
+                "os_name": os.name, "platform_machine": platform.machine(),
+                "platform_release": platform.release(), "platform_system": platform.system(),
+                "platform_version": platform.version(),
+                "python_full_version": platform.python_version(),
+                "platform_python_implementation": platform.python_implementation(),
+                "python_version": ".".join(platform.python_version_tuple()[:2]),
+                "sys_platform": sys.platform}
+    except Exception:
+        return {}
 
 r = {"ok": True, "version": list(sys.version_info[:3]), "executable": sys.executable,
      "dists": {d: dep(d, i) for d, i in DISTS}, "torch": torch_state(),
-     "numpy_abi": numpy_abi()}
+     "numpy_abi": numpy_abi(), "markers": markers()}
 # leading newline so a target that printed a partial (non-newline-terminated) line at
 # startup cannot fuse onto the marker line
 sys.stdout.write("\nSETUP_READY_PROBE:" + json.dumps(r) + "\n")
-'''.replace("__DISTS__", repr(probe_dists()))
+'''
+
+
+def probe_src(extra=()) -> str:
+    """The child probe script for the preset packages plus ``extra`` distribution names."""
+    return _PROBE_TEMPLATE.replace("__DISTS__", repr(probe_dists(extra)))
+
+
+PROBE_SRC = probe_src()
 
 
 def child_env() -> dict:
@@ -215,10 +244,12 @@ def _realpath(p: str) -> str:
         return p
 
 
-def probe_python(exe: str, runner=_default_runner, timeout: int = 20) -> dict | None:
-    """Run PROBE_SRC in ``exe`` and return the parsed report, or None on any failure."""
+def probe_python(exe: str, runner=_default_runner, timeout: int = 20, extra=()) -> dict | None:
+    """Run the probe script in ``exe`` (preset packages + ``extra`` distribution names) and
+    return the parsed report, or None on any failure."""
     try:
-        rc, out, _ = runner(winproc.python_c(exe, PROBE_SRC), timeout)
+        rc, out, _ = runner(winproc.python_c(exe, probe_src(extra) if extra else PROBE_SRC),
+                            timeout)
     except Exception:
         return None
     if rc != 0:
@@ -234,16 +265,20 @@ def probe_python(exe: str, runner=_default_runner, timeout: int = 20) -> dict | 
 
 def resolve_target_python(explicit: str | None = None, runner=_default_runner,
                           which=shutil.which, system=None, self_exe="__auto__",
-                          prober=probe_python) -> tuple[str | None, dict | None]:
+                          prober=probe_python, extra=()) -> tuple[str | None, dict | None]:
     """Pick the interpreter the Python-env checks target.
 
     Explicit ``--python`` wins (returned with its probe, even if old/unprobeable so the
     version check can report it). Otherwise the first auto-detected interpreter that probes
-    cleanly and is >= 3.10. Returns (exe, probe) or (None, None)."""
+    cleanly and is >= 3.10. ``extra`` adds distribution names to the probe (a project's
+    requirements). Returns (exe, probe) or (None, None)."""
+    def run(exe):
+        return prober(exe, extra=extra) if extra else prober(exe)
+
     if explicit:
-        return explicit, prober(explicit)
+        return explicit, run(explicit)
     for exe in find_target_pythons(runner=runner, which=which, system=system, self_exe=self_exe):
-        probe = prober(exe)
+        probe = run(exe)
         if probe and probe.get("ok") and tuple(probe.get("version", [0, 0])[:2]) >= MIN_PYTHON:
             return exe, probe
     return None, None
@@ -259,6 +294,21 @@ def prober_from(probe: dict | None):
                        version=d.get("version"), feature_ok=bool(d.get("feature_ok", True)),
                        note=d.get("note", ""))
     return prober
+
+
+def version_of_from(probe: dict | None):
+    """A ``version_of(dist)`` for requirement checks, sourced from a probe result."""
+    dists = (probe or {}).get("dists", {})
+
+    def version_of(dist):
+        d = dists.get(dist) or {}
+        return d.get("version") if d.get("present") else None
+    return version_of
+
+
+def markers_from(probe: dict | None) -> dict:
+    """The target interpreter's PEP 508 marker environment (empty for an old probe)."""
+    return dict((probe or {}).get("markers") or {})
 
 
 def torch_state_from(probe: dict | None) -> dict:

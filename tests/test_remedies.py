@@ -24,12 +24,39 @@ def test_pip_remedy_for_missing_dep():
     assert rems[0].argv[0] == "PY" and "pyserial" in rems[0].argv
 
 
-def test_no_pip_for_torch_or_blocked_wheel():
-    t = Check("dep:train:torch", "dependencies", Status.WARN, fix_dists=("torch",))
-    assert remedies.remedies_for(t, _rep(t), system="Linux") == []
-    if sys.version_info[:2] > (3, 12):                    # mediapipe: no wheel -> not installable
-        m = Check("dep:label:mediapipe", "dependencies", Status.WARN, fix_dists=("mediapipe",))
-        assert remedies.remedies_for(m, _rep(m), system="Linux") == []
+def test_torch_family_dep_gets_the_gpu_torch_remedy_not_plain_pip():
+    t = Check("dep:yolo:torchvision", "dependencies", Status.FAIL, fix_dists=("torchvision>=0.9.0",))
+    rems = remedies.remedies_for(t, _rep(t), system="Linux", python_exe="PY", env=_VENV)
+    assert [r.kind for r in rems] == [remedies.TORCH]
+    assert rems[0].argv == ["PY", "-m", "pip", "install", "--upgrade", "torchvision>=0.9.0"]
+
+
+def test_pip_remedy_warns_to_install_torch_first_when_torch_is_missing():
+    ul = Check("dep:yolo:ultralytics", "dependencies", Status.FAIL, fix_dists=("ultralytics",))
+    t = Check("dep:yolo:torch", "dependencies", Status.FAIL, fix_dists=("torch",))
+    rems = remedies.remedies_for(ul, _rep(ul, t), system="Linux", python_exe="PY", env=_SHARED)
+    assert rems[0].kind == remedies.PIP and rems[0].note_key == "remedy.note_torch_first"
+    assert rems[0].fmt == {"dist": "ultralytics"}
+
+
+def test_overview_row_offers_torch_plus_one_install_for_the_rest():
+    c = Check("profile:yolo", "dependencies", Status.INFO,
+              fix_dists=("ultralytics", "torch>=1.8.0", "opencv-python>=4.7.0"))
+    rems = remedies.remedies_for(c, _rep(c), system="Linux", python_exe="PY", env=_VENV)
+    assert [r.kind for r in rems] == [remedies.TORCH, remedies.PIP]
+    assert rems[1].label_key == "remedy.install_missing" and rems[1].fmt == {"n": 2}
+    assert rems[1].argv[-2:] == ["ultralytics", "opencv-python>=4.7.0"]
+    one = Check("profile:llm", "dependencies", Status.INFO, fix_dists=("llama-cpp-python",))
+    got = remedies.remedies_for(one, _rep(one), system="Linux", python_exe="PY", env=_VENV)
+    assert [r.label_key for r in got] == ["remedy.install_dist"]
+    done = Check("profile:pytorch", "dependencies", Status.OK)
+    assert remedies.remedies_for(done, _rep(done), system="Linux", python_exe="PY") == []
+
+
+def test_requirement_row_installs_its_spec():
+    c = Check("req:numpy", "dependencies", Status.FAIL, fix_dists=("numpy>=1.25",))
+    rems = remedies.remedies_for(c, _rep(c), system="Linux", python_exe="PY", env=_VENV)
+    assert rems[0].argv[-1] == "numpy>=1.25" and rems[0].fmt == {"dist": "numpy"}
 
 
 def test_torch_remedy_pip_installs_into_target_not_setup_ready_module():
@@ -38,8 +65,7 @@ def test_torch_remedy_pip_installs_into_target_not_setup_ready_module():
     # env usually has no setup-ready, so that fails with ModuleNotFoundError.
     c = Check("torch_build", "gpu/torch", Status.WARN, "torch not installed",
               hint_key="hint.torch_install_reco")
-    rems = remedies.remedies_for(c, _rep(c), system="Linux", python_exe="/env/py",
-                                 py_version=(3, 12))
+    rems = remedies.remedies_for(c, _rep(c), system="Linux", python_exe="/env/py")
     torch = [r for r in rems if r.kind == remedies.TORCH]
     assert torch, "torch remedy not offered"
     argv = torch[0].argv
@@ -67,9 +93,9 @@ def test_remedies_never_target_the_frozen_app(monkeypatch):
 
 def test_python_install_command_per_os_and_version():
     k, argv, copy = remedies.python_install_command("Windows", 11)
-    assert k == remedies.PYTHON312 and "Python.Python.3.11" in argv and copy is None
+    assert k == remedies.PYTHON and "Python.Python.3.11" in argv and copy is None
     k, argv, copy = remedies.python_install_command("Darwin", 13)
-    assert k == remedies.PYTHON312 and "python@3.13" in argv
+    assert k == remedies.PYTHON and "python@3.13" in argv
     k, argv, copy = remedies.python_install_command("Linux", 10)
     assert k == remedies.COPY and argv is None and "python3.10" in copy
 
@@ -79,12 +105,6 @@ def test_no_python_offers_version_pick_remedy():
               detail_key="detail.no_python_found")
     rems = remedies.remedies_for(c, _rep(c), system="Windows")
     assert [r.kind for r in rems] == [remedies.PYTHON_PICK]
-
-
-def test_autolabel_python_remedy_is_version_locked_312():
-    # mediapipe has no wheel above 3.12, so the autolabel Python install stays 3.12 (not choosable)
-    r = remedies._python312_remedy("Windows")
-    assert r.kind == remedies.PYTHON312 and "Python.Python.3.12" in r.argv
 
 
 def test_camera_privacy_only_on_windows():
@@ -109,58 +129,6 @@ def test_torch_remedy_only_when_reinstall_helps():
     assert remedies.remedies_for(mism, _rep(mism), system="Linux") == []
 
 
-def test_torch_remedy_suppressed_above_wheel_ceiling():
-    ni = Check("torch_build", "gpu/torch", Status.WARN, "torch not installed",
-              hint_key="hint.torch_install_reco")
-    assert remedies.remedies_for(ni, _rep(ni), system="Linux", py_version=(3, 13))[0].kind \
-        == remedies.TORCH
-    # above WHEEL_PY_CEILING['torch'] no wheel resolves -> no dishonest button
-    assert remedies.remedies_for(ni, _rep(ni), system="Linux", py_version=(3, 14)) == []
-
-
-def test_mediapipe_wheels_offers_python312_and_venv_when_no_conda():
-    c = Check("wheels:mediapipe", "system", Status.WARN, "mediapipe has no wheel for Python 3.13")
-    win = remedies.remedies_for(c, _rep(c), system="Windows", env=_VENV, conda_exe=None)
-    kinds = {r.kind for r in win}
-    assert remedies.PYTHON312 in kinds and remedies.VENV_LABEL in kinds
-    assert remedies.CONDA_ENV not in kinds
-    py = next(r for r in win if r.id == "py312")
-    assert py.argv[0] == "winget" and py.danger
-
-    lin = remedies.remedies_for(c, _rep(c), system="Linux", env=_VENV, conda_exe=None)
-    lpy = next(r for r in lin if r.id == "py312")
-    assert lpy.kind == remedies.COPY and "apt" in lpy.copy_text
-
-
-def test_mediapipe_wheels_offers_conda_env_in_conda():
-    c = Check("wheels:mediapipe", "system", Status.WARN, "mediapipe has no wheel for Python 3.13")
-    rems = remedies.remedies_for(c, _rep(c), system="Linux", env=_CONDA, conda_exe=None)
-    kinds = {r.kind for r in rems}
-    assert remedies.CONDA_ENV in kinds
-    assert remedies.PYTHON312 not in kinds and remedies.VENV_LABEL not in kinds
-
-
-def test_mediapipe_prefers_conda_when_available_even_from_a_venv():
-    # the reported bug: running from a plain venv on a machine with Anaconda installed should
-    # offer a conda env, not a winget Python 3.12.
-    c = Check("wheels:mediapipe", "system", Status.WARN, "mediapipe has no wheel for Python 3.13")
-    exe = r"C:\Users\me\anaconda3\Scripts\conda.exe"
-    rems = remedies.remedies_for(c, _rep(c), system="Windows", env=_VENV, conda_exe=exe)
-    kinds = {r.kind for r in rems}
-    assert remedies.CONDA_ENV in kinds and remedies.PYTHON312 not in kinds
-    conda = next(r for r in rems if r.kind == remedies.CONDA_ENV)
-    assert conda.conda_exe == exe                          # off-PATH conda path carried through
-
-
-def test_no_create_remedy_once_autolabel_env_ready():
-    r = HealthReport()
-    wc = Check("wheels:mediapipe", "system", Status.WARN, "no wheel for Python 3.13")
-    r.add(wc)
-    r.add(Check("autolabel_env", "system", Status.OK, "autolabel env ready: label-py312"))
-    # env already stood up -> the create-env button disappears (nothing left to do)
-    assert remedies.remedies_for(wc, r, system="Windows", env=_CONDA, conda_exe="/x/conda") == []
-
-
 def test_onnxruntime_remedy_is_os_specific():
     c = Check("accelerators", "gpu/torch", Status.INFO,
               "onnxruntime not installed - install it to detect/test GPU/NPU accelerators",
@@ -179,26 +147,17 @@ def test_pip_remedy_notes_shared_environment():
     assert iso[0].note_key is None
 
 
-def test_fix_all_safe_collects_installable_excludes_torch():
-    c = Check("dep:acquire:pyserial", "dependencies", Status.WARN, fix_dists=("pyserial",))
+def test_fix_all_safe_runs_torch_first_then_one_pip_install():
+    c = Check("dep:vision:pyserial", "dependencies", Status.WARN, fix_dists=("pyserial",))
     plan = remedies.fix_all_safe(_rep(c), python_exe="PY")
     assert len(plan) == 1 and plan[0].kind == remedies.PIP and "pyserial" in plan[0].argv
 
-    t = Check("dep:train:torch", "dependencies", Status.WARN, fix_dists=("torch",))
-    assert remedies.fix_all_safe(_rep(t)) == []
-
-
-def test_fix_all_safe_scoped_to_profile_features():
-    # a use-case profile narrows Fix-all to its own deps (AI must not pull the acquire stack)
-    r = _rep(
-        Check("dep:core:scipy", "dependencies", Status.WARN, fix_dists=("scipy",), feature="core"),
-        Check("dep:acquire:pyserial", "dependencies", Status.WARN, fix_dists=("pyserial",),
-              feature="acquire"),
-    )
-    all_argv = remedies.fix_all_safe(r, python_exe="/py")[0].argv
-    ai_argv = remedies.fix_all_safe(r, python_exe="/py", features=("core", "train"))[0].argv
-    assert "pyserial" in all_argv and "scipy" in all_argv
-    assert "scipy" in ai_argv and "pyserial" not in ai_argv
+    t = Check("dep:pytorch:torch", "dependencies", Status.FAIL, fix_dists=("torch",))
+    info = Check("profile:llm", "dependencies", Status.INFO, fix_dists=("llama-cpp-python",))
+    plan = remedies.fix_all_safe(_rep(c, t, info), python_exe="PY")
+    assert [r.kind for r in plan] == [remedies.TORCH, remedies.PIP]
+    assert plan[0].argv[-1] == "torch" and plan[1].argv[-1] == "pyserial"   # INFO row ignored
+    assert remedies.fix_all_safe(_rep(info), python_exe="PY") == []
 
 
 def _torch_state(torch, has_gpu=False, channel="cpu"):
@@ -216,25 +175,10 @@ def test_torch_remedy_tracks_the_engine_checks_not_their_wording():
     for state in fixable:
         c = next(c for c in doctor.torch_checks(state) if c.name == "torch_build")
         c.detail = "reworded by a translator"
-        got = remedies.remedies_for(c, _rep(c), system="Linux", python_exe="/env/py",
-                                    py_version=(3, 12), env=_VENV, conda_exe=None)
+        got = remedies.remedies_for(c, _rep(c), system="Linux", python_exe="/env/py", env=_VENV)
         assert [r.kind for r in got] == [remedies.TORCH]
     mismatch = _torch_state({"installed": True, "version": "2.5", "version_cuda": "12.4",
                              "cuda_available": False}, has_gpu=True, channel="cu124")
     c = next(c for c in doctor.torch_checks(mismatch) if c.name == "torch_build")
     assert remedies.remedies_for(c, _rep(c), system="Linux", python_exe="/env/py",
-                                 py_version=(3, 12), env=_VENV, conda_exe=None) == []
-
-
-def test_label_steps_are_what_the_remedy_runs(monkeypatch):
-    venv = remedies.venv_label_steps(["py", "-3.12"], venv_dir="/w/.venv-label")
-    assert venv[0] == ["py", "-3.12", "-m", "venv", "/w/.venv-label"]
-    assert venv[1][0].startswith("/w/.venv-label") and venv[1][1:5] == ["-m", "pip", "install",
-                                                                          "--upgrade"]
-    assert list(remedies.LABEL_STACK) == venv[1][5:]
-    conda = remedies.conda_label_steps("conda")
-    assert conda[0][:2] == ["conda", "create"] and "pip" in conda[0]
-    assert conda[1][:3] == ["conda", "run", "--no-capture-output"]
-    mm = remedies.conda_label_steps("/x/micromamba")
-    assert "--no-capture-output" not in mm[1]
-    assert remedies.label_venv_dir().endswith(remedies.LABEL_VENV_DIR)
+                                 env=_VENV) == []

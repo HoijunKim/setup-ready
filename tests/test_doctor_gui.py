@@ -11,16 +11,16 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from setup_ready import doctor_gui
+from setup_ready import doctor_gui, winproc
 from setup_ready.health import Check, HealthReport, Status
 
 
 def _report():
     r = HealthReport()
     r.add(Check("python_version", "system", Status.OK, "Python 3.13"))
-    r.add(Check("dep:core:numpy", "dependencies", Status.OK, "numpy 2.5", feature="core"))
-    r.add(Check("dep:acquire:pyserial", "dependencies", Status.WARN,
-                "pyserial not installed", feature="acquire",
+    r.add(Check("dep:vision:numpy", "dependencies", Status.OK, "numpy 2.5", feature="vision"))
+    r.add(Check("dep:vision:pyserial", "dependencies", Status.WARN,
+                "pyserial not installed", feature="vision",
                 fix_dists=("pyserial",)))
     r.add(Check("webcam", "devices", Status.INFO, "opencv available"))
     return r
@@ -51,86 +51,6 @@ def test_remedy_worker_runner_seam():
     w.finished_rc.connect(rc.append)
     w.run()                                          # run synchronously (no thread)
     assert rc == [0] and "hello" in lines
-
-
-def test_conda_remedy_includes_pip_and_uses_python_m_pip():
-    _qapp()
-    from setup_ready.remedies import CONDA_ENV, Remedy
-    cmds = []
-
-    def runner(cmd, emit):
-        cmds.append(cmd)
-        return 0
-
-    exe = r"C:\Users\me\anaconda3\Scripts\conda.exe"      # off-PATH conda path from the remedy
-    w = doctor_gui.RemedyWorker(
-        Remedy("c", CONDA_ENV, "remedy.create_conda_label", conda_exe=exe), runner=runner)
-    rc = []
-    w.finished_rc.connect(rc.append)
-    w.run()
-    assert rc == [0]
-    create, install = cmds[0], cmds[1]
-    assert create[0] == exe and create[1] == "create" and "python=3.12" in create and "pip" in create
-    assert install[:5] == [exe, "run", "--no-capture-output", "-n", "label-py312"]
-    assert install[5:8] == ["python", "-m", "pip"]        # the new env's own pip, streamed live
-
-
-def test_conda_remedy_micromamba_omits_no_capture_output():
-    _qapp()
-    from setup_ready.remedies import CONDA_ENV, Remedy
-    cmds = []
-
-    def runner(cmd, emit):
-        cmds.append(cmd)
-        return 0
-
-    exe = r"C:\Users\me\micromamba.exe"                   # micromamba's run rejects the flag
-    w = doctor_gui.RemedyWorker(Remedy("c", CONDA_ENV, "x", conda_exe=exe), runner=runner)
-    rc = []
-    w.finished_rc.connect(rc.append)
-    w.run()
-    assert rc == [0]
-    install = cmds[1]
-    assert install[0] == exe and install[1] == "run" and "--no-capture-output" not in install
-    assert install[2:4] == ["-n", "label-py312"] and install[4:7] == ["python", "-m", "pip"]
-
-
-def test_conda_remedy_is_idempotent_when_env_exists():
-    _qapp()
-    from setup_ready.remedies import CONDA_ENV, Remedy
-
-    def runner(cmd, emit):
-        return 1 if cmd[:2] == ["conda", "create"] else 0   # env already exists -> create fails
-
-    w = doctor_gui.RemedyWorker(Remedy("c", CONDA_ENV, "x"), runner=runner)
-    rc = []
-    w.finished_rc.connect(rc.append)
-    w.run()
-    assert rc == [0]                                        # tolerated; install into existing env ok
-
-
-def test_remedy_worker_no_py312_message_localized(monkeypatch):
-    _qapp()
-    from setup_ready import gui_workers, remedies
-    from setup_ready.remedies import Remedy
-    monkeypatch.setattr(gui_workers, "_find_py312", lambda: None)
-    w = doctor_gui.RemedyWorker(Remedy("v", remedies.VENV_LABEL, "x"),
-                                runner=lambda c, e: 0, lang="ko")
-    lines = []
-    w.line.connect(lines.append)
-    w.run()
-    assert doctor_gui.i18n.tr("remedy.no_py312_action", "ko") in lines
-
-
-def test_remedy_worker_conda_ready_message_localized():
-    _qapp()
-    from setup_ready import remedies
-    from setup_ready.remedies import CONDA_ENV, Remedy
-    w = doctor_gui.RemedyWorker(Remedy("c", CONDA_ENV, "x"), runner=lambda c, e: 0, lang="ko")
-    lines = []
-    w.line.connect(lines.append)
-    w.run()
-    assert doctor_gui.i18n.tr("remedy.conda_ready", "ko", env=remedies.LABEL_CONDA_ENV) in lines
 
 
 def test_test_worker_parses_pass_fail_unknown():
@@ -231,11 +151,11 @@ def test_cancel_kills_process_tree(monkeypatch):
     _qapp()
     import subprocess
 
-    from setup_ready.remedies import CONDA_ENV, Remedy
+    from setup_ready.remedies import PIP, Remedy
     calls = []
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: (
         calls.append(a[0]), subprocess.CompletedProcess(a[0], 0))[1])
-    w = doctor_gui.RemedyWorker(Remedy("c", CONDA_ENV, "x"))
+    w = doctor_gui.RemedyWorker(Remedy("c", PIP, "x"))
 
     class FakeProc:
         pid = 4242
@@ -885,68 +805,6 @@ def test_env_dialog_notifies_parent_picker_on_create_done(monkeypatch):
         app.processEvents()
 
 
-def test_fix_all_offers_env_remedy_instead_of_blocked_dead_end(monkeypatch):
-    app = _qapp()
-    from PySide6 import QtWidgets
-    try:
-        win = doctor_gui.DoctorWindow()
-        win.report = _report()
-        fake = doctor_gui.remedies.Remedy("conda:label", doctor_gui.remedies.CONDA_ENV,
-                                          "remedy.create_conda_label")
-        monkeypatch.setattr(doctor_gui.remedies, "fix_all_safe", lambda rep, **k: [])
-        monkeypatch.setattr(win, "_label_env_remedy", lambda: fake)
-        ran = []
-        monkeypatch.setattr(win, "run_remedy", lambda rem: ran.append(rem))
-        monkeypatch.setattr(QtWidgets.QMessageBox, "question",
-                            staticmethod(lambda *a, **k: QtWidgets.QMessageBox.Yes))
-        win.on_fix_all()
-        assert ran == [fake]                             # offered + ran the 3.12-env remedy
-        win.close()
-    finally:
-        app.processEvents()
-
-
-def test_fix_all_env_offer_declined_runs_nothing(monkeypatch):
-    app = _qapp()
-    from PySide6 import QtWidgets
-    try:
-        win = doctor_gui.DoctorWindow()
-        win.report = _report()
-        fake = doctor_gui.remedies.Remedy("venv:label", doctor_gui.remedies.VENV_LABEL, "x")
-        monkeypatch.setattr(doctor_gui.remedies, "fix_all_safe", lambda rep, **k: [])
-        monkeypatch.setattr(win, "_label_env_remedy", lambda: fake)
-        ran = []
-        monkeypatch.setattr(win, "run_remedy", lambda rem: ran.append(rem))
-        monkeypatch.setattr(QtWidgets.QMessageBox, "question",
-                            staticmethod(lambda *a, **k: QtWidgets.QMessageBox.No))
-        win.on_fix_all()
-        assert ran == []                                 # declined -> nothing runs
-        win.close()
-    finally:
-        app.processEvents()
-
-
-def test_fix_all_reassures_when_autolabel_env_ready(monkeypatch):
-    app = _qapp()
-    from PySide6 import QtWidgets
-    try:
-        win = doctor_gui.DoctorWindow()
-        r = HealthReport()
-        r.add(Check("autolabel_env", "system", Status.OK, "ready"))
-        r.add(Check("dep:label:mediapipe", "dependencies", Status.WARN, fix_dists=("mediapipe",)))
-        win.report = r
-        monkeypatch.setattr(doctor_gui.remedies, "fix_all_safe", lambda rep, **k: [])
-        monkeypatch.setattr(win, "_label_env_remedy", lambda: None)     # env exists -> no create offer
-        shown = []
-        monkeypatch.setattr(QtWidgets.QMessageBox, "information",
-                            staticmethod(lambda parent, title, text, *a, **k: shown.append(text)))
-        win.on_fix_all()
-        assert shown == [win._t("fixall.env_ready")]     # reassures, not a bare "Blocked" dead-end
-        win.close()
-    finally:
-        app.processEvents()
-
-
 def test_author_credit_in_about_and_status_bar():
     app = _qapp()
     try:
@@ -1007,35 +865,147 @@ def test_busy_overlay_toggles_on_scan():
         app.processEvents()
 
 
-def test_profile_picker_filters_rows_by_use_case():
+def test_profile_picker_rescans_with_the_pick_and_asks_for_the_project_folder(monkeypatch, tmp_path):
     from PySide6 import QtWidgets
 
     from setup_ready import profiles
-    from setup_ready.health import Check, HealthReport, Status
     app = _qapp()
     try:
-        r = HealthReport()
-        r.add(Check("dep:train:torch", "dependencies", Status.WARN, "torch", feature="train"))
-        r.add(Check("torch_build", "gpu/torch", Status.OK, "cuda"))
-        r.add(Check("webcam", "devices", Status.INFO, "cam"))
         win = doctor_gui.DoctorWindow()
-        win.report = r
-        assert win.profile_picker.count() == len(profiles.PROFILES)
+        ids = [win.profile_picker.itemData(i) for i in range(win.profile_picker.count())]
+        assert [i for i in ids if i] == list(profiles.ids())     # plus one separator before project
+        scans = []
+        monkeypatch.setattr(win, "rescan", lambda: scans.append(
+            (win._profile.id, win._project_dir if win._profile is profiles.PROJECT else None)))
 
-        def categories():
-            cats = []
-            for i in range(win._body_lay.count()):
-                w = win._body_lay.itemAt(i).widget()
-                if isinstance(w, QtWidgets.QGroupBox) and w.objectName() not in ("", "_verify"):
-                    cats.append(w.objectName())
-            return cats
+        def pick(pid):                                            # what a user click does
+            i = win.profile_picker.findData(pid)
+            win.profile_picker.setCurrentIndex(i)
+            win.profile_picker.activated.emit(i)
 
-        win._profile = profiles.get("ai")
-        win.render()
-        assert "gpu/torch" in categories() and "devices" not in categories()
-        win._profile = profiles.get("acquisition")
-        win.render()
-        assert "devices" in categories() and "gpu/torch" not in categories()
+        pick("yolo")
+        assert scans == [("yolo", None)] and win._settings.value("ui/profile") == "yolo"
+
+        # project: cancelling the folder dialog returns to the previous pick, no scan
+        monkeypatch.setattr(QtWidgets.QFileDialog, "getExistingDirectory",
+                            staticmethod(lambda *a, **k: ""))
+        pick("project")
+        assert win.profile_picker.currentData() == "yolo" and win._profile.id == "yolo"
+        assert len(scans) == 1
+        # a chosen folder is remembered and scanned
+        monkeypatch.setattr(QtWidgets.QFileDialog, "getExistingDirectory",
+                            staticmethod(lambda *a, **k: str(tmp_path)))
+        pick("project")
+        assert scans[-1] == ("project", str(tmp_path))
+        assert win._settings.value("ui/project_dir") == str(tmp_path)
+        other = tmp_path / "other"
+        other.mkdir()
+        monkeypatch.setattr(QtWidgets.QFileDialog, "getExistingDirectory",
+                            staticmethod(lambda *a, **k: str(other)))
+        pick("project")                                           # a re-pick switches folders
+        assert scans[-1] == ("project", str(other))
+        win.report = HealthReport([Check("requirements", "dependencies", Status.INFO, "1")])
+        win._render_verdict()
+        assert "(other)" in win.verdict.text()                    # the folder names the verdict
+        win._closing = True
+        win.close()
+        # a restart restores the project pick; a vanished folder falls back to the overview
+        again = doctor_gui.DoctorWindow()
+        assert again._profile is profiles.PROJECT
+        again._closing = True
+        again.close()
+        win._settings.setValue("ui/project_dir", str(tmp_path / "gone"))
+        gone = doctor_gui.DoctorWindow()
+        assert gone._profile is profiles.ALL
+        gone._closing = True
+        gone.close()
+    finally:
+        QtWidgets.QApplication.instance() and doctor_gui.QtCore.QSettings(
+            "setup-ready", "setup-ready").setValue("ui/profile", "all")
+        app.processEvents()
+
+
+def test_scan_worker_gets_the_profile_and_project(monkeypatch, tmp_path):
+    from setup_ready import doctor, profiles
+    app = _qapp()
+    try:
+        win = doctor_gui.DoctorWindow()
+        started = []
+        monkeypatch.setattr(doctor_gui.CheckWorker, "start", lambda self: started.append(self))
+        win._profile, win._project_dir = profiles.PROJECT, str(tmp_path)
+        win.rescan()
+        w = started[-1]
+        assert w.profile is profiles.PROJECT and w.requirements == str(tmp_path)
+        assert not win.profile_picker.isEnabled()                 # no pick while scanning
+        seen = {}
+        monkeypatch.setattr(doctor, "build_report", lambda **k: seen.update(k) or "R")
+        got = []
+        w.done.connect(got.append)
+        w.run()
+        assert got == ["R"] and seen["profile"] is profiles.PROJECT
+        assert seen["requirements"] == str(tmp_path)
+        win._set_actions_for_dialog(False)
+        assert win.profile_picker.isEnabled()
+        win._set_actions_for_dialog(True)                         # a dialog op blocks scans
+        assert not win.profile_picker.isEnabled()
+        win._closing = True
+        win.close()
+    finally:
+        app.processEvents()
+
+
+def test_fix_all_runs_torch_first_then_the_rest(monkeypatch):
+    from setup_ready import remedies
+    app = _qapp()
+    try:
+        win = doctor_gui.DoctorWindow()
+        win.report = HealthReport([
+            Check("dep:yolo:torch", "dependencies", Status.FAIL, fix_dists=("torch",)),
+            Check("dep:yolo:ultralytics", "dependencies", Status.FAIL, fix_dists=("ultralytics",))])
+        started = []
+        monkeypatch.setattr(win, "_start_remedy", lambda rem: started.append(rem))
+        win.on_fix_all()
+        assert [r.kind for r in started] == [remedies.TORCH]
+        assert [r.kind for r in win._remedy_queue] == [remedies.PIP]
+        rescans = []
+        monkeypatch.setattr(win, "rescan", lambda: rescans.append(1))
+        win._on_remedy_done(0)                                    # torch ok -> pip next
+        assert [r.kind for r in started] == [remedies.TORCH, remedies.PIP] and not rescans
+        win._on_remedy_done(0)
+        assert rescans == [1] and win._remedy_queue == []
+        # a failed step drops the rest of the chain and rescans
+        win._remedy_queue = [started[-1]]
+        win._on_remedy_done(1)
+        assert win._remedy_queue == [] and rescans == [1, 1]
+        # while a remedy still runs, fix-all neither starts nor leaves a stale queue behind
+        win._remedy = type("Running", (), {"isRunning": lambda self: True})()
+        win.on_fix_all()
+        assert win._remedy_queue == [] and len(started) == 2
+        win._remedy = None
+        win._closing = True
+        win.close()
+    finally:
+        app.processEvents()
+
+
+def test_fix_all_explains_an_empty_plan(monkeypatch):
+    from PySide6 import QtWidgets
+    app = _qapp()
+    try:
+        win = doctor_gui.DoctorWindow()
+        shown = []
+        monkeypatch.setattr(QtWidgets.QMessageBox, "information",
+                            staticmethod(lambda _w, _t, text: shown.append(text)))
+        win.report = HealthReport([Check("python_version", "system", Status.OK, "Python 3.13")])
+        win.on_fix_all()
+        import sys as _sys
+        win.report = _report()
+        monkeypatch.setattr(win, "_start_remedy", lambda rem: shown.append(rem))   # never run pip
+        monkeypatch.setattr(_sys, "frozen", True, raising=False)  # frozen app, no target picked
+        monkeypatch.setattr(win, "_install_target", lambda: None)
+        win.on_fix_all()
+        assert shown == [win._t("remedy.nothing"), win._t("remedy.pick_env_first")]
+        win._closing = True
         win.close()
     finally:
         app.processEvents()
@@ -1091,7 +1061,7 @@ def test_pick_python_builds_a_versioned_install_remedy(monkeypatch):
         monkeypatch.setattr(QtWidgets.QInputDialog, "getItem",
                             staticmethod(lambda *a, **k: ("3.11", True)))   # user picks 3.11
         rem = win._pick_python_remedy()
-        assert rem is not None and rem.kind == remedies.PYTHON312
+        assert rem is not None and rem.kind == remedies.PYTHON
         assert "Python.Python.3.11" in rem.argv
         monkeypatch.setattr(QtWidgets.QInputDialog, "getItem",
                             staticmethod(lambda *a, **k: ("3.11", False)))  # cancelled
@@ -1367,8 +1337,6 @@ def test_gui_window_renders_offscreen():
         assert win.activity_box.title() == "Output log"  # renamed, no longer a bare 'Activity'
         assert win.lbl_env.text().startswith("env:")     # active environment shown
         assert "warnings" in win.verdict.text()          # English verdict for the WARN report
-        badges = [win._feat_box.itemAt(i).widget() for i in range(win._feat_box.count())]
-        assert badges and all(b is not None for b in badges)   # label not destroyed, no None
         assert any("pyserial" in b.text() for b in win._remedy_btns)   # WARN dep -> a Fix button
 
         # language toggle re-translates chrome + verdict
@@ -1378,10 +1346,8 @@ def test_gui_window_renders_offscreen():
         win._retranslate()
         assert win.menu_file.title() == "파일" and "경고" in win.verdict.text()
 
-        # feature-readiness row is labeled 'Features', not the activity/actions string
         win.lang = "en"
         win._retranslate()
-        assert win.lbl_features.text().startswith("Features")
         assert win.activity_box.title() == "Output log"
 
         # the status-bar scan text follows the language toggle
@@ -3631,19 +3597,12 @@ def test_req_install_done_logs_and_populates_no_delete_offer(monkeypatch):
 # --- quality pass: honest confirm text, guards, failure surfacing ---------- #
 
 def test_confirm_text_is_the_exact_command_the_worker_runs():
-    from setup_ready import remedies
-    from setup_ready.remedies import CONDA_ENV, VENV_LABEL, Remedy
-    venv_txt = doctor_gui.remedy_cmd_text(Remedy("v", VENV_LABEL, "x"))
-    create, install = remedies.venv_label_steps(["<python3.12>"])
-    assert venv_txt == " ".join(create) + " && " + " ".join(install)
-    assert remedies.label_venv_dir() in venv_txt and "-m pip install --upgrade" in venv_txt
-
+    from setup_ready.remedies import PIP, Remedy
+    rem = Remedy("p", PIP, "x", argv=["/py", "-m", "pip", "install", "--upgrade", "numpy>=1.25"])
     ran = []
-    w = doctor_gui.RemedyWorker(Remedy("c", CONDA_ENV, "x", conda_exe="/c/conda"),
-                                runner=lambda cmd, emit: (ran.append(cmd), 0)[1])
+    w = doctor_gui.RemedyWorker(rem, runner=lambda cmd, emit: (ran.append(cmd), 0)[1])
     w.run()
-    shown = doctor_gui.remedy_cmd_text(Remedy("c", CONDA_ENV, "x", conda_exe="/c/conda"))
-    assert shown == " && ".join(" ".join(c) for c in ran)
+    assert doctor_gui.remedy_cmd_text(rem) == winproc.cmd_text(ran[0])   # pasteable
 
 
 def test_pip_only_installs_refuse_a_base_env(monkeypatch, tmp_path):
@@ -3837,8 +3796,8 @@ def test_ui_polish_rows_tiles_cta_and_dialog_labels():
         win._rerender()
         # rows show a human title; the raw check id stays reachable in the tooltip
         labels = [w for w in win._body.findChildren(QtWidgets.QLabel)
-                  if w.toolTip() == "dep:acquire:pyserial"]
-        assert labels and "acquire feature" in labels[0].text()
+                  if w.toolTip() == "dep:vision:pyserial"]
+        assert labels and "Package" in labels[0].text()
         # a WARN report surfaces the labeled fix-all call to action; an all-OK one hides it
         assert not win.btn_fixall.isHidden() and win.btn_fixall.text()
         ok = HealthReport()
@@ -3905,14 +3864,20 @@ def test_ui_polish_review_followups():
         win.lang = "en"
         win._retranslate()
         assert win.env_picker.itemText(0) == "Current interpreter"
-        # the fix-all CTA follows the profile: the only WARN row is an 'acquire' dependency
-        win.report = _report()
-        win._profile = profiles.get("training")
+        # the fix-all CTA appears exactly when Fix all has something to install: an unused
+        # preset in the overview (INFO) is not a to-do, a missing package of the profile is
+        info = HealthReport([Check("profile:llm", "dependencies", Status.INFO, "0/1",
+                                   feature="llm", fix_dists=("llama-cpp-python",)),
+                             Check("webcam", "devices", Status.WARN, "no camera")])
+        win.report = info
         win._rerender()
         assert win.btn_fixall.isHidden()
-        win._profile = profiles.get("acquisition")
+        win.report = _report()
+        win._profile = profiles.get("vision")
         win._rerender()
         assert not win.btn_fixall.isHidden()
+        assert win.verdict.text().startswith("OpenCV + MediaPipe:")   # the profile prefixes it
+        win._profile = profiles.ALL
         # a held Space toggles the tile filter once, not on every auto-repeat
         tile = win._tiles["warn"]
         for rep in (False, True, True):

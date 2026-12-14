@@ -22,18 +22,14 @@ import json
 import os
 import sys
 
-from . import i18n, profiles, remedies
+from . import health, i18n, profiles, remedies
 from .gui_model import (  # noqa: F401 - re-exported: the GUI's public pure API
     STATUS_SEV,
     STATUS_TAG,
     _atomic_write_text,
     _env_runner,
-    _find_py312,
     _rmtree_venv,
     _terminate_tree,
-    feature_badges,
-    fix_plan,
-    missing_dist_names,
     remedy_cmd_text,
     report_rows,
     row_detail,
@@ -118,8 +114,11 @@ if _HAVE_QT:
                 self.lang = "ko"
             self._env = envtype.detect_environment()   # where installs land (conda/venv/system)
             self._conda_exe = envtype.find_conda()     # conda path (may be off-PATH), or None
-            self._profile = profiles.get(              # use-case lens over the scan + tests
-                QtCore.QSettings("setup-ready", "setup-ready").value("ui/profile", profiles.DEFAULT))
+            self._remedy_queue = []         # fix-all: remedies still to run after the current one
+            self._project_dir = self._settings.value("ui/project_dir", "") or ""
+            self._profile = profiles.get(self._settings.value("ui/profile", profiles.DEFAULT))
+            if self._profile is profiles.PROJECT and not os.path.isdir(self._project_dir):
+                self._profile = profiles.ALL           # the remembered project folder is gone
             self.resize(1040, 680)
             self.setMinimumSize(900, 600)              # keep both panes usable, never crushed
             geo = self._settings.value("ui/geometry")
@@ -268,15 +267,22 @@ if _HAVE_QT:
             if _pb is not None:                          # a labeled toggle, not the picker's caption
                 _pb.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
             tb.addSeparator()
-            self.profile_picker = QtWidgets.QComboBox()  # use-case lens: AI/training/labeling/...
+            self.profile_picker = QtWidgets.QComboBox()  # what to check: a preset, or a project folder
+            self.profile_picker.setSizeAdjustPolicy(
+                QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            self.profile_picker.setMinimumContentsLength(10)
             self.profile_picker.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
-            self.profile_picker.setMaximumWidth(170)
+            self.profile_picker.setMaximumWidth(180)       # the popup still lists full labels
             for _p in profiles.PROFILES:
                 self.profile_picker.addItem(self._t(_p.label_key), _p.id)
+                if _p is profiles.PROJECT:
+                    self.profile_picker.insertSeparator(self.profile_picker.count() - 1)
             i = self.profile_picker.findData(self._profile.id)
             if i >= 0:
                 self.profile_picker.setCurrentIndex(i)
-            self.profile_picker.currentIndexChanged.connect(self._on_profile_picked)
+            # activated (user picks only, also a re-pick): choosing the project again
+            # reopens the folder dialog, so another folder can be checked
+            self.profile_picker.activated.connect(self._on_profile_picked)
             tb.addWidget(self.profile_picker)
             spacer = QtWidgets.QWidget()                 # push the env picker + language to the right
             spacer.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
@@ -286,7 +292,7 @@ if _HAVE_QT:
             tb.addWidget(self._env_pick_icon)
             self.env_picker = QtWidgets.QComboBox()      # choose the target env from the top bar
             self.env_picker.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-            self.env_picker.setMinimumContentsLength(12)
+            self.env_picker.setMinimumContentsLength(10)
             self.env_picker.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
             self.env_picker.setMaximumWidth(230)         # never let it expand across the toolbar
             self.env_picker.currentIndexChanged.connect(self._on_env_picked)
@@ -396,10 +402,21 @@ if _HAVE_QT:
             self.rescan()                                # re-scan the newly chosen interpreter
 
         def _on_profile_picked(self, _i):
-            pid = self.profile_picker.currentData() or profiles.DEFAULT
-            self._profile = profiles.get(pid)
-            QtCore.QSettings("setup-ready", "setup-ready").setValue("ui/profile", pid)
-            self._rerender()                             # re-view: narrow rows + tests to the use case
+            profile = profiles.get(self.profile_picker.currentData())
+            if profile is profiles.PROJECT:
+                folder = QtWidgets.QFileDialog.getExistingDirectory(
+                    self, self._t("profile.project_pick"), self._project_dir or os.getcwd())
+                if not folder:                           # cancelled: back to the previous pick
+                    self._select_profile(self._profile)
+                    return
+                self._project_dir = folder
+                self._settings.setValue("ui/project_dir", folder)
+            self._profile = profile
+            self._settings.setValue("ui/profile", profile.id)
+            self.rescan()                                # the profile decides what is checked
+
+        def _select_profile(self, profile):
+            self.profile_picker.setCurrentIndex(self.profile_picker.findData(profile.id))
 
         def _update_target_label(self):
             """Status-bar target reflects the interpreter the scan probes (the top-bar pick), not
@@ -479,13 +496,6 @@ if _HAVE_QT:
             self.verdict.setStyleSheet("font-size:15px; font-weight:bold; background:transparent;")
             self.verdict.setWordWrap(True)
             vlay.addWidget(self.verdict, 1)
-            # one header row: verdict, then the per-feature readiness badges, then the fix-all CTA
-            self.lbl_features = QtWidgets.QLabel("")
-            self.lbl_features.setProperty("muted", "true")
-            vlay.addWidget(self.lbl_features)
-            self._feat_box = QtWidgets.QHBoxLayout()   # badges only; the label persists
-            self._feat_box.setSpacing(6)
-            vlay.addLayout(self._feat_box)
             self.btn_fixall = QtWidgets.QPushButton()  # labeled twin of the toolbar wrench
             self.btn_fixall.clicked.connect(self.on_fix_all)
             self.btn_fixall.setVisible(False)          # only while something needs fixing
@@ -584,7 +594,6 @@ if _HAVE_QT:
                        self.act_problems, self.act_packages, self.act_environments, self.act_about):
                 _sc = _a.shortcut().toString(QtGui.QKeySequence.NativeText)
                 _a.setToolTip(f"{_a.text()} ({_sc})" if _sc else _a.text())   # icon-only: say it
-            self.lbl_features.setText(self._t("features.title") + ":")
             self.activity_box.setTitle(self._t("activity.title"))
             self.log.setPlaceholderText(self._t("log.placeholder"))
             _m, _k = self._env.manager, self._env.kind
@@ -616,7 +625,9 @@ if _HAVE_QT:
             self._set_busy(True)
             self._busy_overlay.start(self._t("status.scanning"))   # spinner over the report pane
             self._worker = CheckWorker(probe=self.act_probe.isChecked(),
-                                       target_python=self._scan_target())
+                                       target_python=self._scan_target(), profile=self._profile,
+                                       requirements=(self._project_dir
+                                                     if self._profile is profiles.PROJECT else None))
             self._retain_worker(self._worker)
             self._worker.done.connect(self._on_report)
             self._worker.failed.connect(self._on_fail)
@@ -663,6 +674,7 @@ if _HAVE_QT:
             for b in self._remedy_btns:
                 b.setEnabled(not busy)
             self.btn_fixall.setEnabled(not busy)
+            self.profile_picker.setEnabled(not busy)     # a pick mid-scan would be silently lost
             self._update_scan_label()
 
         def _update_scan_label(self):
@@ -685,7 +697,6 @@ if _HAVE_QT:
         def render(self):
             if self.report is None:
                 return
-            self._render_badges()
             _clear_layout(self._body_lay)
             self._remedy_btns = []
             problems_only = self.act_problems.isChecked()
@@ -703,24 +714,12 @@ if _HAVE_QT:
             self._body_lay.addStretch(1)                 # trailing stretch -> boxes top-align
             self._update_dashboard()
             self._render_verdict()
-            # the CTA follows the profile, like on_fix_all's plan: only rows this use case shows
-            self.btn_fixall.setVisible(not self._scan_failed and any(
-                r["status"] in (Status.WARN, Status.FAIL)
-                for cat, rows in rows_by_category(self.report).items() for r in rows
-                if profiles.shows(self._profile, cat, r.get("feature"))))
-
-        def _render_badges(self):
-            _clear_layout(self._feat_box)                # only the badges, never the label
-            for feat, status in feature_badges(self.report):
-                if not profiles.shows(self._profile, "dependencies", feat):
-                    continue                             # only the current use case's feature badges
-                tag = "READY" if status is Status.OK else STATUS_TAG[status]
-                self._feat_box.addWidget(_badge(f"{feat} {tag}", STATUS_SEV[status]))
-            self.lbl_features.setVisible(self._feat_box.count() > 0)
+            # the CTA appears exactly when Fix all has something to install
+            self.btn_fixall.setVisible(not self._scan_failed
+                                       and bool(health.missing_fix_dists(self.report)))
 
         def _visible_rows(self, cat, rows, problems_only, sev):
-            """Rows of one category shown under the current profile and filter."""
-            rows = [r for r in rows if profiles.shows(self._profile, cat, r.get("feature"))]
+            """Rows of one category shown under the current filter."""
             if sev is not None:                          # a specific-severity tile filter
                 return [r for r in rows if r["status"] == sev]
             return [r for r in rows
@@ -747,8 +746,14 @@ if _HAVE_QT:
                 self.verdict.setText(self._t("verdict.scan_failed"))
                 self._set_verdict_sev("fail")
                 return
-            # the counts live in the tiles; the verdict card carries only the overall word
-            self.verdict.setText(self._t(verdict_key(self.report)))
+            # the counts live in the tiles; the verdict card carries the profile + overall word
+            word = self._t(verdict_key(self.report))
+            if self._profile is profiles.PROJECT:
+                name = os.path.basename(os.path.normpath(self._project_dir))
+                word = f"{self._t(self._profile.label_key)} ({name}): {word}"
+            elif self._profile is not profiles.ALL:
+                word = f"{self._t(self._profile.label_key)}: {word}"
+            self.verdict.setText(word)
             self._set_verdict_sev(
                 {Status.OK: "ready", Status.INFO: "ready", Status.WARN: "warn",
                  Status.FAIL: "fail"}[self.report.worst()])
@@ -847,7 +852,6 @@ if _HAVE_QT:
             if check is None:
                 return []
             return remedies.remedies_for(check, self.report, env=self._env,
-                                         conda_exe=self._conda_exe,
                                          python_exe=self._install_target())
 
         def _remedy_button(self, rem):
@@ -880,17 +884,19 @@ if _HAVE_QT:
             if self._busy or self._dialog_busy() or \
                     (self._remedy is not None and self._remedy.isRunning()):
                 return
-            cmd = remedy_cmd_text(rem)
             if rem.danger:
                 ok = QtWidgets.QMessageBox.question(
                     self, self._t(rem.label_key, **rem.fmt),
-                    self._t("remedy.confirm", detail=cmd))
+                    self._t("remedy.confirm", detail=remedy_cmd_text(rem)))
                 if ok != QtWidgets.QMessageBox.Yes:
                     return
+            self._start_remedy(rem)
+
+        def _start_remedy(self, rem):
             self._scan_state = "working"
             self._set_busy(True)
             self._log(f"# {self._t(rem.label_key, **rem.fmt)}")
-            self._remedy = RemedyWorker(rem, lang=self.lang)
+            self._remedy = RemedyWorker(rem)
             self._retain_worker(self._remedy)
             self._remedy.line.connect(self._log)
             self._remedy.finished_rc.connect(self._on_remedy_done)
@@ -898,8 +904,7 @@ if _HAVE_QT:
 
         def _pick_python_remedy(self):
             """Ask which CPython version to install, then build the concrete OS remedy for it.
-            Returns None if cancelled. mediapipe's 3.12 autolabel env is a separate, version-locked
-            remedy - this is the general 'no Python / want a different version' install."""
+            Returns None if cancelled."""
             import platform
             ver, ok = QtWidgets.QInputDialog.getItem(
                 self, self._t("python.pick_title"), self._t("python.pick_label"),
@@ -934,6 +939,10 @@ if _HAVE_QT:
             if self._closing:              # window closed mid-action: do NOT start a new scan
                 return
             self._log(self._t("remedy.done") if rc == 0 else self._t("remedy.failed", rc=rc))
+            if rc == 0 and self._remedy_queue:   # fix-all: torch first, then the rest
+                self._start_remedy(self._remedy_queue.pop(0))
+                return
+            self._remedy_queue = []
             self.rescan()                  # re-scan so the report reflects the new state
 
         # --- self-tests ---
@@ -974,41 +983,19 @@ if _HAVE_QT:
                 self._set_busy(False)
 
         # --- toolbar actions ---
-        def _label_env_remedy(self):
-            """The first available 'create a Python 3.12 autolabel env' remedy (conda or venv), or
-            None. This is the REAL fix for a dep with no wheel for this Python (e.g. mediapipe on 3.13),
-            which fix_all_safe deliberately excludes (creating an env is not a silent auto-fix)."""
-            if self.report is None:
-                return None
-            for check in self.report.checks:
-                for rem in remedies.remedies_for(check, self.report, env=self._env,
-                                                 conda_exe=self._conda_exe,
-                                                 python_exe=self._install_target()):
-                    if rem.kind in (remedies.CONDA_ENV, remedies.VENV_LABEL):
-                        return rem
-            return None
-
         def on_fix_all(self):
             if self.report is None:
                 return
-            feats = None if self._profile.id == profiles.DEFAULT else self._profile.features
-            plan = remedies.fix_all_safe(self.report, python_exe=self._install_target(), features=feats)
+            plan = remedies.fix_all_safe(self.report, python_exe=self._install_target())
             if not plan:
-                _, note = fix_plan(self.report)              # richer blocked/torch message
-                env_rem = self._label_env_remedy()
-                if env_rem is not None:                      # no 3.12 env yet - offer to create one
-                    if QtWidgets.QMessageBox.question(
-                            self, self._t("action.fixall"),
-                            note + "\n\n" + self._t("fixall.offer_env")) == QtWidgets.QMessageBox.Yes:
-                        self.run_remedy(env_rem)
-                    return
-                if remedies.autolabel_env_ready(self.report):   # env made -> reassure, not "Blocked"
-                    QtWidgets.QMessageBox.information(self, self._t("action.fixall"),
-                                                      self._t("fixall.env_ready"))
-                    return
-                QtWidgets.QMessageBox.information(self, self._t("action.fixall"),
-                                                  note or self._t("remedy.nothing"))
+                key = ("remedy.pick_env_first" if health.missing_fix_dists(self.report)
+                       else "remedy.nothing")        # frozen app with no target interpreter
+                QtWidgets.QMessageBox.information(self, self._t("action.fixall"), self._t(key))
                 return
+            if self._busy or self._dialog_busy() or \
+                    (self._remedy is not None and self._remedy.isRunning()):
+                return                                   # run_remedy would refuse: no stale queue
+            self._remedy_queue = plan[1:]
             self.run_remedy(plan[0])
 
         def on_export(self):
@@ -1060,6 +1047,7 @@ if _HAVE_QT:
                 a.setEnabled(not busy)
             for b in self._remedy_btns:
                 b.setEnabled(not busy)
+            self.profile_picker.setEnabled(not busy)     # a pick rescans; the dialog blocks scans
 
         def _open_packages(self):
             d = self._pkg_dialog

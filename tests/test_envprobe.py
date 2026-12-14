@@ -1,7 +1,7 @@
 """Tests for the external-interpreter probe (pure; canned runner output, no subprocess)."""
 import json
 
-from setup_ready import envprobe
+from setup_ready import envprobe, profiles
 from setup_ready.health import Status, check_dependencies
 
 
@@ -120,14 +120,38 @@ def test_resolve_auto_picks_first_good(monkeypatch):
     assert exe == "/good"
 
 
+def test_resolve_forwards_extra_dists_to_the_probe(monkeypatch):
+    seen = []
+    monkeypatch.setattr(envprobe, "find_target_pythons", lambda **k: ["/good"])
+
+    def prober(exe, extra=()):
+        seen.append((exe, tuple(extra)))
+        return {"ok": True, "version": [3, 12]}
+
+    envprobe.resolve_target_python(explicit="/t/py", prober=prober, extra=("foo",))
+    envprobe.resolve_target_python(prober=prober, extra=("bar",))
+    assert seen == [("/t/py", ("foo",)), ("/good", ("bar",))]
+
+
+def test_probe_python_runs_the_extra_script():
+    ran = []
+
+    def runner(cmd, timeout):
+        ran.append(cmd[-1])
+        return 0, 'SETUP_READY_PROBE:{"ok": true, "version": [3, 12, 0]}', ""
+
+    assert envprobe.probe_python("/t/py", runner=runner, extra=("foo-bar",))["ok"]
+    assert "('foo-bar', None)" in ran[0]
+
+
 # --- prober_from / torch_state_from integrate with health ------------------ #
 
 def test_prober_from_drives_check_dependencies():
     probe = json.loads(_probe_stdout(torch_installed=True)[_probe_stdout().index("{"):])
     prober = envprobe.prober_from(probe)
-    checks = check_dependencies(prober=prober)
-    numpy_c = next(c for c in checks if c.name == "dep:core:numpy")
-    serial_c = next(c for c in checks if c.name == "dep:acquire:pyserial")
+    checks = check_dependencies(profiles.get("vision"), prober=prober)
+    numpy_c = next(c for c in checks if c.name == "dep:vision:numpy")
+    serial_c = next(c for c in checks if c.name == "dep:vision:pyserial")
     assert numpy_c.status is Status.OK and "2.1.0" in numpy_c.detail
     assert serial_c.status is Status.WARN            # pyserial absent on the target
 
@@ -172,9 +196,26 @@ def test_target_version_tuple():
     assert envprobe.target_version_tuple(None) is None
 
 
-def test_probe_script_dists_are_generated_from_the_feature_table():
-    from setup_ready import envprobe, health
+def test_probe_script_dists_are_generated_from_the_presets():
     dists = envprobe.probe_dists()
-    expected = {d for f in health.FEATURES for d, _ in f.dists}
-    assert {d for d, _ in dists} == expected and len(dists) == len(expected)
+    assert dists == profiles.probe_packages()
     assert repr(dists) in envprobe.PROBE_SRC          # the child script carries the same list
+    extra = envprobe.probe_dists(["numpy", "foo-bar"])
+    assert extra[-1] == ("foo-bar", None) and len(extra) == len(dists) + 1   # numpy not repeated
+    assert "('foo-bar', None)" in envprobe.probe_src(["foo-bar"])
+
+
+def test_probe_script_runs_and_reports_markers_and_metadata_only_dists():
+    import subprocess
+    import sys
+    out = subprocess.run([sys.executable, "-I", "-c", envprobe.probe_src(["packaging", "no-such-dist"])],
+                         capture_output=True, text=True, timeout=60).stdout
+    probe = json.loads(out.split("SETUP_READY_PROBE:", 1)[1])
+    assert probe["markers"]["sys_platform"] == sys.platform
+    assert probe["dists"]["packaging"]["present"] is True
+    assert probe["dists"]["no-such-dist"] == {"present": False, "version": None,
+                                              "feature_ok": True, "note": ""}
+    ver = envprobe.version_of_from(probe)
+    assert ver("packaging") and ver("no-such-dist") is None and ver("unknown") is None
+    assert envprobe.markers_from(probe)["sys_platform"] == sys.platform
+    assert envprobe.markers_from(None) == {}

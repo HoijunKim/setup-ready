@@ -9,7 +9,7 @@ from typing import ClassVar
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import envtype, packages, theme
+from . import envtype, packages, theme, winproc
 from .gui_model import _atomic_write_text, _env_runner
 from .gui_widgets import ROLE_TARGET, _btn_icon, _log_action_bar, _theme_mode, _WorkerDialogMixin
 from .gui_workers import FetchWorker
@@ -583,7 +583,7 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
     def on_copy_command(self):
         if not self._last_argv:
             return
-        QtWidgets.QApplication.clipboard().setText(" ".join(self._last_argv))
+        QtWidgets.QApplication.clipboard().setText(winproc.cmd_text(self._last_argv))
         self._log(self._t("pkg.copied"))
 
     # --- outdated + details ---

@@ -98,48 +98,6 @@ except Exception as e:
     print("SRTEST:FAIL|%s: %s" % (type(e).__name__, e))
 '''
 
-# Runs a MediaPipe Tasks PoseLandmarker on one frame, so a PASS means pose labeling actually works
-# in that env (not just that mediapipe imports). The .task model is fetched once into
-# MODEL_CACHE_DIR.
-MODEL_CACHE_DIR = "~/.cache/setup-ready"
-
-AUTOLABEL_SCRIPT = r'''
-import sys, os, time
-try:
-    import numpy as np, mediapipe as mp
-    from mediapipe.tasks import python as mp_python
-    from mediapipe.tasks.python import vision
-except Exception as e:
-    print("SRTEST:FAIL|mediapipe Tasks API not available: %s" % e); sys.exit(0)
-URL = ("https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/"
-       "float16/latest/pose_landmarker_lite.task")
-cache = os.path.expanduser(__MODEL_CACHE_DIR__)
-model = os.path.join(cache, "pose_landmarker_lite.task")
-if not (os.path.isfile(model) and os.path.getsize(model) > 0):
-    try:
-        import urllib.request
-        os.makedirs(cache, exist_ok=True)
-        urllib.request.urlretrieve(URL, model + ".part"); os.replace(model + ".part", model)
-    except Exception as e:
-        print("SRTEST:FAIL|could not fetch the pose model (offline?): %s" % e); sys.exit(0)
-try:
-    ver = getattr(mp, "__version__", "?")
-    opts = vision.PoseLandmarkerOptions(
-        base_options=mp_python.BaseOptions(model_asset_path=model),
-        running_mode=vision.RunningMode.IMAGE, num_poses=1)
-    lm = vision.PoseLandmarker.create_from_options(opts)
-    img = mp.Image(image_format=mp.ImageFormat.SRGB,
-                   data=(np.random.rand(256, 256, 3) * 255).astype("uint8"))
-    t0 = time.perf_counter(); res = lm.detect(img); dt = time.perf_counter() - t0
-    lm.close()
-    n = len(res.pose_landmarks) if getattr(res, "pose_landmarks", None) else 0
-    print("SRTEST:OK|mediapipe %s Tasks PoseLandmarker ran on a 256x256 frame in %.0f ms "
-          "(poses in random noise: %d)" % (ver, dt * 1e3, n))
-except Exception as e:
-    print("SRTEST:FAIL|%s: %s" % (type(e).__name__, e))
-'''.replace("__MODEL_CACHE_DIR__", repr(MODEL_CACHE_DIR))
-
-
 # Enumerate ONNX Runtime execution providers and actually RUN a matmul on each GPU/NPU one, so
 # it works for whatever accelerator is present (DirectML=any DX12 GPU/NPU, OpenVINO=Intel,
 # QNN=Qualcomm, CUDA=NVIDIA) - vendor-agnostic, auto-detected.
@@ -196,10 +154,6 @@ def camera_test(python_exe):
     return SelfTest("camera", "test.camera", winproc.python_c(python_exe, CAMERA_SCRIPT))
 
 
-def autolabel_test(env_python):
-    return SelfTest("autolabel", "test.autolabel", winproc.python_c(env_python, AUTOLABEL_SCRIPT))
-
-
 def accelerator_test(python_exe):
     return SelfTest("accelerator", "test.accelerator", winproc.python_c(python_exe, ACCEL_SCRIPT))
 
@@ -224,27 +178,23 @@ def available_tests(report, python_exe=None):
     by_name: dict[str, Check] = {}
     for c in report.checks:
         by_name.setdefault(c.name, c)
-    out = []
+    out: list[SelfTest] = []
 
     # The gpu/accelerator/cpu/camera workloads run a script in the TARGET interpreter, so they need
-    # a real one (py). Skip them when there is none (frozen app, no interpreter picked); the autolabel
-    # test targets the dedicated env's own python (ae.extra), so it stands alone.
-    if py is not None:
-        tb = by_name.get("torch_build")
-        if tb is not None and tb.status is Status.OK and "CUDA" in tb.detail:
-            out.append(gpu_test(py))                   # a real CUDA build -> load-test it
+    # a real one (py). Skip them when there is none (frozen app, no interpreter picked).
+    if py is None:
+        return out
+    tb = by_name.get("torch_build")
+    if tb is not None and tb.status is Status.OK and "CUDA" in tb.detail:
+        out.append(gpu_test(py))                   # a real CUDA build -> load-test it
 
-        # always offer the GPU/NPU test (ONNX Runtime, any vendor); if onnxruntime / an accelerator
-        # EP is missing, running it reports that clearly rather than the test being hidden.
-        out.append(accelerator_test(py))
-        out.append(cpu_test(py))                       # always: does the stack compute at all
+    # always offer the GPU/NPU test (ONNX Runtime, any vendor); if onnxruntime / an accelerator
+    # EP is missing, running it reports that clearly rather than the test being hidden.
+    out.append(accelerator_test(py))
+    out.append(cpu_test(py))                       # always: does the stack compute at all
 
-        wc = by_name.get("webcam")
-        if wc is not None and wc.status is not Status.FAIL:
-            out.append(camera_test(py))                # opencv usable -> try a real capture
-
-    ae = by_name.get("autolabel_env")
-    if ae is not None and ae.status is Status.OK and ae.extra:
-        out.append(autolabel_test(ae.extra))           # ae.extra carries the env's python path
+    wc = by_name.get("webcam")
+    if wc is not None and wc.status is not Status.FAIL:
+        out.append(camera_test(py))                # opencv usable -> try a real capture
 
     return out

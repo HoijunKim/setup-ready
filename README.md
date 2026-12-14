@@ -1,13 +1,15 @@
 # setup-ready
 
 A flutter-doctor-style health check for Python machine-learning workstations, with a
-desktop GUI. It answers whether this machine can record, label and train *right now*,
-and it sets up the right PyTorch build for the GPU it finds.
+desktop GUI. It answers whether this machine can run a given ML project *right now*: a
+well-known one (PyTorch, Hugging Face, YOLO, ComfyUI, Whisper, llama.cpp, OpenCV/MediaPipe)
+or your own, from its `requirements.txt` or `pyproject.toml`. It also sets up the right
+PyTorch build for the GPU it finds.
 
-- **Checks**: Python version and per-interpreter wheel availability (for example, MediaPipe
-  has no wheel for 3.13), dependencies grouped by feature (including a cross-package numpy
-  ABI check and OpenCV GUI-vs-headless detection), the NVIDIA driver and torch build,
-  devices (webcam, serial), and the workspace (writable project folder, free disk).
+- **Checks**: Python version, the project's packages and minimum versions, required
+  command-line tools (such as ffmpeg for Whisper), a cross-package numpy ABI check, OpenCV
+  GUI-vs-headless detection, the NVIDIA driver, torch build and GPU memory, devices (webcam,
+  serial), and the workspace (writable project folder, free disk).
   Every check is pass / warn / fail with an exact fix. The exit code suits CI: 0 means no
   failures, and `--strict` also fails on warnings. A `--fix` whose install fails also exits
   non-zero. The checks only read: nothing is created or changed unless you ask for a fix.
@@ -15,7 +17,7 @@ and it sets up the right PyTorch build for the GPU it finds.
   official wheel (cpu, cu118, cu124, cu128, ...), installs it into the target environment
   without admin rights, then verifies it with a real GPU matmul. The official wheels
   bundle the CUDA runtime and cuDNN, so only an NVIDIA driver is needed.
-- **Desktop GUI** (PySide6): colour-coded panels, use-case profiles, per-check fixes,
+- **Desktop GUI** (PySide6): colour-coded panels, a project picker, per-check fixes,
   a package manager and an environment manager. English and Korean. Each scan runs in a
   fresh child process, so a package the GUI just installed or removed is never reported
   from a stale import.
@@ -27,7 +29,7 @@ elevation (UAC on Windows, sudo on Linux) are reachable only through explicit op
 ## Install
 
 ```bash
-pipx install setup-ready            # CLI only (stdlib, no dependencies)
+pipx install setup-ready            # CLI only (needs only `packaging`)
 pipx install "setup-ready[gui]"     # CLI + desktop GUI (PySide6)
 ```
 
@@ -38,18 +40,28 @@ environments it checks. Standalone binaries for Windows, macOS and Linux are att
 
 ### What it checks for
 
-The checks are grouped by use case, and the GUI's profile picker narrows them to one:
+Pick what to check with `--profile` (CLI) or the profile picker (GUI). The package lists
+follow each project's own requirement files:
 
-| Feature | Packages | Profile |
+| Profile | Packages | Also checks |
 |---|---|---|
-| core | numpy, scipy | every profile |
-| acquire | opencv-python, pyserial | acquisition, labeling |
-| label | mediapipe, opencv-python | labeling |
-| train | torch | AI, training |
+| `all` (default) | one readiness row per preset below | every category |
+| `pytorch` | torch, torchvision, numpy | Python 3.11+ |
+| `huggingface` | transformers, torch, accelerate, safetensors (datasets optional) | Python 3.11+ |
+| `yolo` | ultralytics, torch>=1.8, torchvision>=0.9, opencv-python>=4.7 | webcam |
+| `comfyui` | torch, torchvision, torchsde, numpy>=1.25, einops, transformers>=4.50.3, safetensors>=0.4.2, aiohttp>=3.11.8, av>=17.1, kornia>=0.7.1, spandrel | Python 3.12+, 4 GB GPU memory |
+| `whisper` | openai-whisper, torch, numba, tiktoken | the `ffmpeg` command |
+| `llm` | llama-cpp-python (huggingface-hub optional) | |
+| `vision` | opencv-python, mediapipe, numpy (pyserial optional) | webcam, serial |
 
-Pose labeling needs MediaPipe, which publishes no wheel for the newest Python. The doctor
-detects that and offers to create a dedicated Python 3.12 environment (`.venv-label`, or the
-conda env `label-py312`).
+`--requirements PATH` checks your own project instead: a folder with `requirements.txt` or
+`pyproject.toml`, or the file itself. Environment markers are evaluated for the target
+interpreter, so `triton; sys_platform == "linux"` is skipped on Windows. Editable, URL and
+path requirements are listed as not checked.
+
+torch, torchvision and torchaudio are never installed from plain PyPI, where the Windows
+wheel is CPU-only: `--fix` and the GUI install them first, from the wheel index that matches
+the GPU, then the rest of the missing packages.
 
 ## Usage
 
@@ -57,7 +69,9 @@ conda env `label-py312`).
 # health check (default action)
 setup-ready                        # detect + report, no changes
 setup-ready --probe                # also open the webcam / --port serial device
-setup-ready --fix                  # pip-install missing feature dependencies (opt-in)
+setup-ready --profile comfyui      # what ComfyUI needs (see the table above)
+setup-ready --requirements ./myproj  # check a project's requirements.txt / pyproject.toml
+setup-ready --profile yolo --fix   # install what is missing (torch first, GPU build)
 setup-ready --json                 # machine-readable report
 setup-ready --strict               # non-zero exit on warnings too
 setup-ready --only devices workspace
@@ -122,11 +136,12 @@ temporary folder (`tests/conftest.py`), so tests never touch the real settings s
 | Module | Role |
 |---|---|
 | `health.py` | The checks, the report model and its JSON form, the `--fix` plan |
+| `profiles.py`, `requirements.py` | Project presets; reading a project's own requirements |
 | `doctor.py` | CLI entry point, GPU/driver detection, the PyTorch provisioner |
 | `envprobe.py`, `envtype.py` | Probe and classify other interpreters and environments |
 | `remedies.py` | One-click fixes per failed check (shared by the CLI hints and the GUI) |
 | `packages.py` | pip/conda command builders for the package and environment managers |
-| `selftest.py`, `profiles.py` | Functional self-tests and use-case profiles |
+| `selftest.py` | Functional self-tests (GPU, accelerator, CPU, camera) |
 | `i18n.py`, `theme.py`, `icons.py` | Strings (en/ko), colours, SVG icons |
 | `doctor_gui.py` | The main window and `main()` |
 | `gui_model.py` | Qt-free view-model helpers |

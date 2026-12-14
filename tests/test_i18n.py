@@ -76,7 +76,9 @@ def test_every_check_in_the_source_has_a_human_row_title():
         text = f.read_text(encoding="utf-8")
         names |= set(re.findall(r'Check\(\s*"([a-z_]+)"', text))
         names |= set(re.findall(r'\bname="([a-z_]+)"', text))
-        names |= set(re.findall(r'name=f"([a-z]+):', text))        # dep:/wheels: families
-    assert {"python_version", "webcam", "dep", "wheels"} <= names  # the scan found real checks
-    missing = sorted(n for n in names if "check." + n not in i18n.STRINGS)
+        names |= set(re.findall(r'name=f"([a-z]+):', text))        # dep:<profile>:<dist> family
+        names |= set(re.findall(r'Check\(\s*f"([a-z]+):', text))   # profile:/tool:/req: families
+    assert {"python_version", "webcam", "dep", "profile", "tool", "req"} <= names
+    titled_by_profile = {"profile"}                                # row_title uses the profile label
+    missing = sorted(n for n in names - titled_by_profile if "check." + n not in i18n.STRINGS)
     assert not missing, missing

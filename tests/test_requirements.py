@@ -1,0 +1,105 @@
+"""Tests for reading and judging a project's declared requirements (pure, temp files only)."""
+import pytest
+
+from setup_ready import requirements as reqmod
+
+
+def _names(loaded):
+    return [r.name for r in loaded.requirements]
+
+
+def test_requirements_txt_lines_includes_and_skips(tmp_path):
+    (tmp_path / "base.txt").write_text("einops\n-r requirements.txt\n", encoding="utf-8")  # cycle
+    (tmp_path / "requirements.txt").write_text(
+        "# a comment\n"
+        "numpy>=1.25.0  # inline comment\n"
+        "-r base.txt\n"
+        "-r missing.txt\n"
+        "torch \\\n    ==2.15.0\n"
+        "--index-url https://example.invalid/simple\n"
+        "-e ./local_pkg\n"
+        "./wheels/thing.whl\n"
+        "safetensors==0.4.2 --hash=sha256:abc\n"
+        "triton; sys_platform == 'linux'\n",
+        encoding="utf-8")
+    loaded = reqmod.load(str(tmp_path))                   # a folder resolves to requirements.txt
+    assert loaded.source.endswith("requirements.txt")
+    assert _names(loaded) == ["einops", "numpy", "torch", "safetensors", "triton"]
+    assert str(loaded.requirements[2].specifier) == "==2.15.0"   # the continuation joined
+    assert "-r missing.txt" in loaded.skipped and "-e ./local_pkg" in loaded.skipped
+    assert "./wheels/thing.whl" in loaded.skipped
+
+
+def test_pyproject_dependencies(tmp_path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "x"\ndependencies = ["numpy>=2", "av[extra]==17.1.0"]\n',
+        encoding="utf-8")
+    loaded = reqmod.load(str(tmp_path))
+    assert loaded.source.endswith("pyproject.toml") and _names(loaded) == ["numpy", "av"]
+    assert reqmod.pip_spec(loaded.requirements[1]) == "av[extra]==17.1.0"
+    (tmp_path / "pyproject.toml").write_text("[tool.other]\n", encoding="utf-8")
+    assert reqmod.load(str(tmp_path / "pyproject.toml")).requirements == ()
+
+
+def test_unreadable_inputs_raise_a_user_facing_error(tmp_path):
+    with pytest.raises(reqmod.RequirementsError, match=r"no requirements\.txt or pyproject\.toml"):
+        reqmod.load(str(tmp_path))
+    with pytest.raises(reqmod.RequirementsError, match="not found"):
+        reqmod.load(str(tmp_path / "nope.txt"))
+    bad = tmp_path / "pyproject.toml"
+    bad.write_text("[project\n", encoding="utf-8")
+    with pytest.raises(reqmod.RequirementsError, match="cannot read"):
+        reqmod.load(str(bad))
+
+
+def test_evaluate_uses_the_target_markers_and_specifiers(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "numpy>=1.25\nfoo\nlinux-only; sys_platform == 'linux'\nodd>=1\nbare\n",
+        encoding="utf-8")
+    loaded = reqmod.load(str(tmp_path))
+    versions = {"numpy": "1.21.0", "linux-only": "1", "odd": "not-a-version", "bare": "0.1"}
+    win = {r.requirement.name: r for r in reqmod.evaluate(loaded, versions.get,
+                                                          {"sys_platform": "win32"})}
+    assert "linux-only" not in win                        # the target's platform, not ours
+    assert not win["numpy"].ok and win["numpy"].installed == "1.21.0"
+    assert not win["foo"].ok and win["foo"].installed is None
+    assert win["odd"].ok and win["bare"].ok               # presence is all an odd version tells
+    linux = reqmod.evaluate(loaded, versions.get, {"sys_platform": "linux"})
+    assert "linux-only" in [r.requirement.name for r in linux]
+
+
+def test_pip_spec_drops_the_marker(tmp_path):
+    (tmp_path / "r.txt").write_text("numba>=0.60; python_version >= '3.10'\n", encoding="utf-8")
+    req = reqmod.load(str(tmp_path / "r.txt")).requirements[0]
+    assert reqmod.pip_spec(req) == "numba>=0.60"
+
+
+def test_every_pip_include_form_is_followed(tmp_path):
+    for i, form in enumerate(("-r {}", "-r{}", "--requirement {}", "--requirement={}")):
+        d = tmp_path / str(i)
+        d.mkdir()
+        (d / "base.txt").write_text("einops\n", encoding="utf-8")
+        (d / "requirements.txt").write_text(form.format("base.txt") + "\n-c pins.txt\n",
+                                            encoding="utf-8")
+        loaded = reqmod.load(str(d))
+        assert _names(loaded) == ["einops"] and loaded.skipped == (), form
+
+
+def test_utf16_requirements_from_powershell_pip_freeze(tmp_path):
+    for enc in ("utf-16", "utf-16-be"):
+        f = tmp_path / f"{enc}.txt"
+        bom = b"\xfe\xff" if enc.endswith("be") else b""
+        f.write_bytes(bom + "numpy==2.1.0\r\nscipy\r\n".encode(enc))
+        assert _names(reqmod.load(str(f))) == ["numpy", "scipy"], enc
+
+
+def test_pyproject_with_unlisted_dependencies_is_an_error_not_a_green(tmp_path):
+    f = tmp_path / "pyproject.toml"
+    f.write_text('[project]\nname = "x"\ndynamic = ["dependencies"]\n', encoding="utf-8")
+    with pytest.raises(reqmod.RequirementsError, match="dynamic or Poetry"):
+        reqmod.load(str(f))
+    f.write_text('[tool.poetry.dependencies]\npython = "^3.11"\n', encoding="utf-8")
+    with pytest.raises(reqmod.RequirementsError, match="dynamic or Poetry"):
+        reqmod.load(str(f))
+    f.write_text('[project]\nname = "x"\n', encoding="utf-8")      # genuinely no dependencies
+    assert reqmod.load(str(f)).requirements == ()

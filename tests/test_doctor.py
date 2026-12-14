@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-from setup_ready import doctor, winproc
+from setup_ready import doctor, profiles, winproc
 from setup_ready.health import Status
 
 
@@ -497,10 +497,11 @@ def _canned_probe(numpy_present=True):
 
 def test_delegated_report_uses_external_probe():
     probe = _canned_probe()
-    rep = doctor._delegated_report(False, 0, None, {"system", "dependencies"}, "/t/py", probe)
+    rep = doctor._delegated_report(False, 0, None, {"system", "dependencies"}, "/t/py", probe,
+                                   profiles.get("vision"))
     names = {c.name for c in rep.checks}
     assert "target_python" in names
-    numpy_c = next(c for c in rep.checks if c.name == "dep:core:numpy")
+    numpy_c = next(c for c in rep.checks if c.name == "dep:vision:numpy")
     assert numpy_c.status is Status.OK and "2.1.0" in numpy_c.detail
 
 
@@ -528,7 +529,7 @@ def test_build_report_frozen_delegates_never_self_execs(monkeypatch):
         raise AssertionError("check_accelerators must not run when frozen (would exec the app)")
 
     monkeypatch.setattr(doctor.health, "check_accelerators", _boom)
-    monkeypatch.setattr(doctor.envprobe, "resolve_target_python", lambda explicit=None: (None, None))
+    monkeypatch.setattr(doctor.envprobe, "resolve_target_python", lambda explicit=None, **k: (None, None))
     rep = doctor.build_report(only={"system", "gpu/torch"})       # must not raise / not loop
     # no usable external target -> a clear "install/pass Python" signal, not a leaked self-probe
     assert any(c.name == "python_pipeline" for c in rep.checks)
@@ -540,7 +541,7 @@ def test_build_report_coerces_sys_executable_to_autoresolve(monkeypatch):
     monkeypatch.setattr(doctor, "is_frozen", lambda: True)
     seen = {}
     monkeypatch.setattr(doctor.envprobe, "resolve_target_python",
-                        lambda explicit=None: (seen.setdefault("explicit", explicit), (None, None))[1])
+                        lambda explicit=None, **k: (seen.setdefault("explicit", explicit), (None, None))[1])
     doctor.build_report(python=sys.executable, only={"system"})
     assert seen["explicit"] is None
 
@@ -606,7 +607,11 @@ def test_delegated_numpy_abi_fail_and_ok():
          "torch": {}})
     assert fail.status is Status.FAIL and "scipy" in fail.detail
     ok = doctor._delegated_numpy_abi({"numpy_abi": {"numpy_major": 2, "broken": []}, "torch": {}})
-    assert ok.status is Status.OK
+    assert ok.status is Status.OK and ok.detail_key == "detail.abi_none"   # nothing to vouch for
+    some = doctor._delegated_numpy_abi({"numpy_abi": {"numpy_major": 2, "broken": [],
+                                                      "tested": ["scipy"]},
+                                        "torch": {"installed": True}})
+    assert some.detail_args == {"major": 2, "deps": "scipy, torch"}
 
 
 def test_delegated_numpy_abi_nonabi_failure_is_warn():
@@ -634,23 +639,37 @@ def test_verify_target_from_probe(monkeypatch):
                             "cuda_available": True, "device_name": "RTX"}}))
     assert doctor._verify_target(types.SimpleNamespace(python="/t/py", json=False)) == 0
     monkeypatch.setattr(doctor.envprobe, "resolve_target_python",
-                        lambda explicit=None: (None, None))
+                        lambda explicit=None, **k: (None, None))
     assert doctor._verify_target(types.SimpleNamespace(python=None, json=False)) == 2
 
 
-def test_run_fix_uses_target_python_version(monkeypatch):
-    import types
-
+def test_run_fix_installs_the_torch_family_first_from_the_gpu_index(monkeypatch):
     from setup_ready.health import Check, HealthReport
     calls = []
-    monkeypatch.setattr(doctor.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
-    rep = HealthReport()
-    rep.add(Check("dep:label:mediapipe", "dependencies", Status.WARN,
-                  fix_dists=("mediapipe",), extra="label"))
-    # target is Python 3.13 -> mediapipe has no wheel -> blocked, nothing installed
-    doctor._run_fix(types.SimpleNamespace(fix=True, yes=True, dry_run=False),
-                    rep, python_exe="/t/py", python_version=(3, 13))
-    assert not calls
+    monkeypatch.setattr(doctor.subprocess, "call", lambda cmd, **k: calls.append(cmd) or 0)
+    monkeypatch.setattr(doctor, "detect", lambda: {"recommended": {"index_url": "https://idx/cu128"}})
+    rep = HealthReport([Check("dep:yolo:ultralytics", "dependencies", Status.FAIL,
+                              fix_dists=("ultralytics",)),
+                        Check("dep:yolo:torch", "dependencies", Status.FAIL,
+                              fix_dists=("torch>=1.8.0",)),
+                        Check("profile:llm", "dependencies", Status.INFO,
+                              fix_dists=("llama-cpp-python",))])      # INFO: never installed
+    assert doctor._run_fix(types.SimpleNamespace(yes=True, dry_run=False), rep,
+                           python_exe="/t/py") == 0
+    assert calls == [["/t/py", "-m", "pip", "install", "--upgrade", "torch>=1.8.0",
+                      "--index-url", "https://idx/cu128"],
+                     ["/t/py", "-m", "pip", "install", "--upgrade", "ultralytics"]]
+
+
+def test_run_fix_stops_after_a_failed_step(monkeypatch):
+    from setup_ready.health import Check, HealthReport
+    calls = []
+    monkeypatch.setattr(doctor.subprocess, "call", lambda cmd, **k: calls.append(cmd) or 3)
+    monkeypatch.setattr(doctor, "detect", lambda: {"recommended": {}})
+    rep = HealthReport([Check("a", "dependencies", Status.FAIL, fix_dists=("torch", "numpy"))])
+    assert doctor._run_fix(types.SimpleNamespace(yes=True, dry_run=False), rep,
+                           python_exe="/t/py") == 3
+    assert calls == [["/t/py", "-m", "pip", "install", "--upgrade", "torch"]]   # no index: PyPI
 
 
 def test_elevate_argv_frozen_reruns_binary(monkeypatch):
@@ -790,3 +809,84 @@ def test_render_report_lists_gpu_torch_and_plan():
                    "torch device  : dev0", "torch MPS     : available", "[ADMIN] [DANGER]",
                    "- why", "note: a note"):
         assert needle in text, needle
+
+
+# --- profiles and project requirements --------------------------------------- #
+
+def test_cli_profile_and_requirements_flags():
+    p = doctor.build_parser()
+    assert p.parse_args([]).profile == "all" and p.parse_args([]).requirements is None
+    assert p.parse_args(["--profile", "comfyui"]).profile == "comfyui"
+    assert p.parse_args(["--requirements", "x"]).requirements == "x"
+    with pytest.raises(SystemExit):
+        p.parse_args(["--profile", "project"])            # project is chosen via --requirements
+    with pytest.raises(SystemExit):
+        p.parse_args(["--profile", "yolo", "--requirements", "x"])   # mutually exclusive
+
+
+def test_isolated_local_report_forwards_profile_and_requirements(tmp_path):
+    import os
+    seen = []
+
+    def runner(cmd, **kw):
+        seen.append(cmd)
+        return types.SimpleNamespace(returncode=0, stdout='{"checks": []}', stderr="")
+
+    doctor.isolated_local_report(runner=runner, profile=profiles.get("yolo"), only={"system"})
+    doctor.isolated_local_report(runner=runner, profile=profiles.PROJECT, requirements="rel")
+    doctor.isolated_local_report(runner=runner, profile=profiles.ALL)
+    assert seen[0][seen[0].index("--profile") + 1] == "yolo" and seen[0][-2:] == ["--only", "system"]
+    assert seen[1][seen[1].index("--requirements") + 1] == os.path.abspath("rel")
+    assert "--profile" not in seen[1] and "--profile" not in seen[2]
+
+
+def test_requirement_names(tmp_path):
+    (tmp_path / "requirements.txt").write_text("numpy\nfoo-bar>=1\n", encoding="utf-8")
+    assert doctor.requirement_names(str(tmp_path)) == ("numpy", "foo-bar")
+    assert doctor.requirement_names(str(tmp_path / "missing")) == ()
+    assert doctor.requirement_names(None) == ()
+
+
+def test_vram_check():
+    def state(*mems):
+        return {"gpu": {"gpus": [{"memory_total": m} for m in mems]}}
+
+    assert doctor.vram_check(state("8192 MiB", "2048 MiB"), 4).status is Status.OK
+    low = doctor.vram_check(state("3072 MiB"), 4)
+    assert low.status is Status.WARN and low.detail_args == {"gb": "3.0", "min": "4"}
+    assert doctor.vram_check(state("[N/A]"), 4).status is Status.INFO
+    assert doctor.vram_check({"gpu": {}}, 4).detail_key == "detail.vram_unknown"
+
+
+def test_build_local_report_scopes_to_the_profile_and_checks_vram(monkeypatch, tmp_path):
+    monkeypatch.setattr(doctor, "detect", lambda: {"gpu": {"gpus": [{"memory_total": "2048 MiB"}]}})
+    monkeypatch.setattr(doctor, "torch_checks", lambda state: [])
+    monkeypatch.setattr(doctor.health, "check_accelerators", lambda **k: doctor.health.Check(
+        "accelerators", "gpu/torch", Status.INFO, "x"))
+    rep = doctor.build_local_report(profile=profiles.get("comfyui"), only={"gpu/torch", "devices"})
+    assert [c.name for c in rep.checks] == ["accelerators", "vram"]   # comfyui has no devices
+    (tmp_path / "requirements.txt").write_text("numpy\n", encoding="utf-8")
+    proj = doctor.build_local_report(requirements=str(tmp_path), only={"dependencies"})
+    assert any(c.name == "requirements" for c in proj.checks)
+
+
+def test_delegated_report_judges_requirements_with_the_target_probe(monkeypatch, tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "numpy>=2\nwintool; sys_platform == 'win32'\n", encoding="utf-8")
+    probe = _canned_probe()
+    probe["markers"] = {"sys_platform": "linux"}
+    rep = doctor._delegated_report(False, 0, None, {"dependencies"}, "/t/py", probe,
+                                   requirements=str(tmp_path))
+    names = [c.name for c in rep.checks]
+    assert "req:numpy" in names and "req:wintool" not in names   # target is linux
+    assert next(c for c in rep.checks if c.name == "req:numpy").status is Status.OK
+
+
+def test_run_health_check_threads_profile_to_the_report(monkeypatch, capsys):
+    seen = {}
+    monkeypatch.setattr(doctor, "is_frozen", lambda: False)
+    monkeypatch.setattr(doctor, "build_local_report", lambda *a: seen.setdefault("a", a)
+                        and doctor.health.HealthReport())
+    args = doctor.build_parser().parse_args(["--profile", "whisper", "--json"])
+    assert doctor._run_health_check(args) == 0
+    assert seen["a"][4] is profiles.get("whisper") and seen["a"][5] is None

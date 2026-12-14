@@ -39,3 +39,18 @@ def no_window_kwargs(extra_flags: int = 0) -> dict:
     if sys.platform == "win32":
         return {"creationflags": CREATE_NO_WINDOW | extra_flags}
     return {"creationflags": extra_flags} if extra_flags else {}
+
+
+_SHELL_SPECIAL = frozenset(' \t<>|&;()^!~=*?"\'$')
+
+
+def cmd_text(argv) -> str:
+    """``argv`` as a command a user can paste into a shell: arguments with spaces or shell
+    metacharacters are double-quoted, so ``numpy>=2`` is not read as a redirect. Display only;
+    commands are always run from the list itself."""
+    def q(arg):
+        arg = str(arg)
+        if arg and not _SHELL_SPECIAL.intersection(arg):
+            return arg
+        return '"' + arg.replace('"', '\\"') + '"'
+    return " ".join(q(a) for a in argv)
