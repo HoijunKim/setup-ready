@@ -9,9 +9,9 @@ from typing import ClassVar
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import envtype, packages
+from . import envtype, packages, theme
 from .gui_model import _atomic_write_text, _env_runner
-from .gui_widgets import ROLE_TARGET, _btn_icon, _log_action_bar, _WorkerDialogMixin
+from .gui_widgets import ROLE_TARGET, _btn_icon, _log_action_bar, _theme_mode, _WorkerDialogMixin
 from .gui_workers import FetchWorker
 
 
@@ -44,7 +44,7 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
         self._env_lister = env_lister if env_lister is not None else self._default_env_lister
         self._async_env_scan = env_lister is None    # only the real conda lister goes off-thread
 
-        self.resize(680, 640)
+        self.resize(820, 780)              # room for the curated list AND the installed table
         self._build()
         self._populate_envs()
         if auto_refresh:
@@ -67,6 +67,7 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
         b_browse = QtWidgets.QPushButton()
         self._tr(b_browse.setText, "pkg.browse")
         b_browse.clicked.connect(self.on_browse_python)
+        b_browse.setProperty("secondary", "true")
         self._pkg_btns.append(b_browse)
         trow.addWidget(b_browse)
         root.addLayout(trow)
@@ -85,7 +86,9 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
         self._tr(self.b_cancel.setText, "pkg.cancel")
         self.b_cancel.clicked.connect(self._on_cancel)
         self.b_cancel.setEnabled(False)               # live only while an op is in flight
-        for w in (self.force_pip, chan_lab, self.channels_edit, self.dry_run, self.b_cancel):
+        brow.addWidget(self.force_pip)
+        brow.addSpacing(12)                           # 'force pip' and 'channels' are separate
+        for w in (chan_lab, self.channels_edit, self.dry_run, self.b_cancel):
             brow.addWidget(w)
         brow.addStretch(1)
         root.addLayout(brow)
@@ -93,9 +96,8 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
         self.progress = QtWidgets.QProgressBar()
         self.progress.setRange(0, 0)                  # indeterminate (pip/conda give no %)
         self.progress.setVisible(False)
-        self.status = QtWidgets.QLabel("")
-        root.addWidget(self.progress)
-        root.addWidget(self.status)
+        self.progress.setMaximumWidth(160)
+        self.status = QtWidgets.QLabel("")            # placed in the bottom row, beside the log
 
         # restore persisted prefs (same QSettings the doctor window uses for its language)
         st = QtCore.QSettings("setup-ready", "setup-ready")
@@ -140,22 +142,22 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
         b_searchweb = QtWidgets.QPushButton()
         self._tr(b_searchweb.setText, "pkg.search_web")
         b_searchweb.clicked.connect(self.on_search_web)
+        b_searchweb.setProperty("secondary", "true")
         srow.addWidget(b_searchweb)                  # opens a browser - never blocked by _busy
-        root.addLayout(srow)
-
-        self.search_result = QtWidgets.QLabel("")
-        self.search_result.setWordWrap(True)
-        self.search_result.setStyleSheet("color:#555;")
-        self.b_search_install = QtWidgets.QPushButton()
+        self.b_search_install = QtWidgets.QPushButton()   # installs the search hit; live on a hit
         self._tr(self.b_search_install.setText, "pkg.install_btn")
         self.b_search_install.setIcon(_btn_icon("install"))
         self.b_search_install.clicked.connect(self.on_install_search_hit)
         self.b_search_install.setEnabled(False)
+        srow.addWidget(self.b_search_install)
+        root.addLayout(srow)
+
+        self.search_result = QtWidgets.QLabel("")    # shown once a search has a result to report
+        self.search_result.setWordWrap(True)
+        self.search_result.setProperty("muted", "true")
+        self.search_result.setVisible(False)
         self._search_hit = None                      # the last parsed PyPI info dict
-        rrow = QtWidgets.QHBoxLayout()
-        rrow.addWidget(self.search_result, 1)
-        rrow.addWidget(self.b_search_install)
-        root.addLayout(rrow)
+        root.addWidget(self.search_result)
 
         # --- requirements + cache + conflict-check toolbar ---
         toolrow = QtWidgets.QHBoxLayout()
@@ -167,6 +169,7 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
                           ("pkg.copy_cmd", self.on_copy_command)):
             b = QtWidgets.QPushButton()
             self._tr(b.setText, key)
+            b.setProperty("danger" if key == "pkg.cache_purge" else "secondary", "true")
             _ico = {"pkg.export_req": "export", "pkg.install_req": "import"}.get(key)
             if _ico:
                 b.setIcon(_btn_icon(_ico))
@@ -184,20 +187,21 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
         cl = QtWidgets.QVBoxLayout(cbox)
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setMinimumHeight(120)                 # several curated rows, never a single line
         inner = QtWidgets.QWidget()
         il = QtWidgets.QVBoxLayout(inner)
         for cat_key, items in packages.CURATED_CATEGORIES:
             hdr = QtWidgets.QLabel()
             self._tr(hdr.setText, cat_key)
-            hdr.setStyleSheet("font-weight:bold; color:#37474f; margin-top:6px;")
+            hdr.setProperty("heading", "true")
             il.addWidget(hdr)
             for name, desc in items:
                 r = QtWidgets.QHBoxLayout()
                 cb = QtWidgets.QCheckBox(name)
                 dlab = QtWidgets.QLabel(desc)
-                dlab.setStyleSheet("color:#888;")
+                dlab.setProperty("muted", "true")
                 vlab = QtWidgets.QLabel("")
-                vlab.setStyleSheet("color:#2e7d32;")
+                vlab.setProperty("tone", "pass")       # installed version, in the pass color
                 r.addWidget(cb)
                 r.addWidget(dlab, 1)
                 r.addWidget(vlab)
@@ -225,15 +229,17 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
         b_all = QtWidgets.QPushButton()
         self._tr(b_all.setText, "pkg.select_all")
         b_all.clicked.connect(lambda: self.table.selectAll())
+        b_all.setProperty("secondary", "true")
         frow.addWidget(b_all)
         ily.addLayout(frow)
 
         self.table = QtWidgets.QTableWidget(0, 3)
-        self._table_headers = ["name", "version", "latest"]
-        self.table.setHorizontalHeaderLabels(self._table_headers)
+        self._i18n.append(self._set_headers)          # translated column titles, live
+        self._set_headers()
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setMinimumHeight(140)
         ily.addWidget(self.table)
 
         ihr = QtWidgets.QHBoxLayout()
@@ -262,6 +268,9 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
         for b in (b_ref, b_out, b_upout, b_det, b_up, b_un):
             self._pkg_btns.append(b)
         for b in (b_ref, b_out, b_upout, b_det):
+            b.setProperty("secondary", "true")
+        b_un.setProperty("danger", "true")
+        for b in (b_ref, b_out, b_upout, b_det):
             ihr.addWidget(b)
         ihr.addStretch(1)
         ihr.addWidget(b_up)
@@ -271,9 +280,12 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
         self.detail = QtWidgets.QPlainTextEdit()
         self.detail.setReadOnly(True)
         self.detail.setMaximumHeight(96)
+        self._tr(self.detail.setPlaceholderText, "pkg.detail_placeholder")
         self.detail.setStyleSheet("font-family:Consolas,Menlo,monospace; font-size:11px;")
         ily.addWidget(self.detail)
         split.addWidget(ibox)
+        split.setStretchFactor(0, 2)                 # the curated list gets real room, not one row
+        split.setStretchFactor(1, 3)
 
         self._rows = []                              # last pip-list rows (for filter re-render)
         self._outdated = {}                          # name.lower() -> latest version
@@ -283,8 +295,17 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
         self.log.setReadOnly(True)
         self.log.setStyleSheet("font-family:Consolas,Menlo,monospace; font-size:12px;")
         self.log.setMaximumHeight(150)
+        self._tr(self.log.setPlaceholderText, "pkg.log_placeholder")
         root.addWidget(self.log)
-        root.addWidget(_log_action_bar(self, self.log, "setup-ready-packages-log.txt"))
+        bottom = QtWidgets.QHBoxLayout()
+        bottom.addWidget(self.status, 1)
+        bottom.addWidget(self.progress)
+        bottom.addWidget(_log_action_bar(self, self.log, "setup-ready-packages-log.txt"))
+        root.addLayout(bottom)
+
+    def _set_headers(self):
+        self.table.setHorizontalHeaderLabels(
+            [self._t(k) for k in ("pkg.col_name", "pkg.col_version", "pkg.col_latest")])
 
     def _python(self):
         return self.env_combo.currentData() or sys.executable
@@ -491,6 +512,7 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
             return
         ok, text = res
         info = packages.parse_pypi_info(text) if ok else None
+        self.search_result.setVisible(True)
         if info and info["name"]:
             self._search_hit = info
             self.search_result.setText(self._t(
@@ -671,6 +693,7 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
 
     def _done_conda_search(self, rc, text):
         hits = packages.parse_conda_search(text)
+        self.search_result.setVisible(True)
         if hits:
             name = next(iter(hits))
             latest = hits[name][0]["version"] if hits[name] else "?"
@@ -728,13 +751,15 @@ class PackagesDialog(_WorkerDialogMixin, QtWidgets.QDialog):
     def _render_table(self):
         rows = packages.filter_rows(self._rows, self.filter_edit.text())
         self.table.setRowCount(len(rows))
+        app = QtWidgets.QApplication.instance()
+        stale = QtGui.QColor(theme.status_color("warn", _theme_mode(app) if app else "light"))
         for i, p in enumerate(rows):
             latest = self._outdated.get(p["name"].lower(), "")
             cells = [p["name"], p["version"], latest]
             for c, val in enumerate(cells):
                 it = QtWidgets.QTableWidgetItem(val)
                 if latest:                           # highlight outdated rows
-                    it.setForeground(QtGui.QBrush(QtGui.QColor("#c62828")))
+                    it.setForeground(QtGui.QBrush(stale))
                 self.table.setItem(i, c, it)
 
     def _enable_controls(self, enabled):

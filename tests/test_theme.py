@@ -55,11 +55,14 @@ def test_qss_contains_accent_and_key_selectors():
         assert 'badge=' in s                     # the badge selector
 
 
-def test_qss_leaves_checkbox_to_native_style():
-    # Any QCheckBox rule flips Qt to the CSS box model, where the empty box is invisible and a data-URI
-    # tick does not paint on Windows. We intentionally style NO checkbox rule -> native Fusion indicator.
+def test_qss_draws_checkbox_and_combo_arrow_only_with_image_files():
+    # without rendered PNGs the controls stay native (a data: URI tick does not paint on Windows);
+    # with them, the indicator and arrow come from the files, outlined at 3:1
     for mode in ("light", "dark"):
         assert "QCheckBox" not in theme.qss(mode)
+        s = theme.qss(mode, {"arrow": "C:/t/arrow.png", "check": "C:/t/check.png"})
+        assert 'url("C:/t/check.png")' in s and 'url("C:/t/arrow.png")' in s
+        assert theme.token("border_strong", mode) in s
 
 
 def test_qss_has_no_banned_dash_or_dot_chars():
@@ -72,3 +75,29 @@ def test_palette_maps_are_hex_for_both_modes():
     for mode in ("light", "dark"):
         pal = theme.palette(mode)
         assert pal and all(str(v).startswith("#") and len(v) == 7 for v in pal.values())
+
+
+def _contrast(fg, bg):
+    """WCAG 2.x contrast ratio of two #RRGGBB colors."""
+    def lum(h):
+        r, g, b = (int(h.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4))
+        f = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+        return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]
+    hi, lo = sorted((lum(fg), lum(bg)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_text_pairs_meet_wcag_aa():
+    # every normal-size text/background pairing the theme draws must reach 4.5:1 in both modes
+    for mode in ("light", "dark"):
+        t = {role: theme.token(role, mode) for role in theme.TOKENS}
+        pairs = [(t["on_accent"], t["accent"]), (t["on_accent"], t["accent_hover"]),
+                 (t["accent"], t["surface"])]                      # secondary-button text
+        for surface in ("bg", "surface", "surface_alt"):
+            pairs += [(t["text"], t[surface]), (t["text_muted"], t[surface])]
+            # control outlines are non-text UI boundaries: WCAG 1.4.11 asks 3:1
+            assert _contrast(t["border_strong"], t[surface]) >= 3.0, (mode, surface)
+        for sev in ("pass", "warn", "fail", "info"):               # badges, test results, tones
+            pairs.append((theme.status_color(sev, mode), t["surface"]))
+        for fg, bg in pairs:
+            assert _contrast(fg, bg) >= 4.5, (mode, fg, bg, round(_contrast(fg, bg), 2))

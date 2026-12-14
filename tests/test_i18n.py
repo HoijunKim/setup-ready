@@ -64,3 +64,19 @@ def test_env_lifecycle_keys_have_en_ko():
                 "pkg.same_as_base", "pkg.doctor_busy"):
         s = i18n.STRINGS[key]
         assert s.get("en") and s.get("ko"), key
+
+
+def test_every_check_in_the_source_has_a_human_row_title():
+    import pathlib
+    import re
+
+    src = pathlib.Path(i18n.__file__).parent
+    names = set()
+    for f in src.glob("*.py"):
+        text = f.read_text(encoding="utf-8")
+        names |= set(re.findall(r'Check\(\s*"([a-z_]+)"', text))
+        names |= set(re.findall(r'\bname="([a-z_]+)"', text))
+        names |= set(re.findall(r'name=f"([a-z]+):', text))        # dep:/wheels: families
+    assert {"python_version", "webcam", "dep", "wheels"} <= names  # the scan found real checks
+    missing = sorted(n for n in names if "check." + n not in i18n.STRINGS)
+    assert not missing, missing

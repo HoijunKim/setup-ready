@@ -18,7 +18,8 @@ First public release.
 - PyTorch provisioner: picks the official CUDA (or CPU) wheel for the installed driver,
   installs it into the target environment and verifies it with a GPU matmul.
 - Desktop GUI (`setup-ready-gui`, PySide6): use-case profiles, one-click fixes, functional
-  self-tests, a package manager and an environment manager. English and Korean.
+  self-tests, a package manager and an environment manager. English and Korean, light and
+  dark themes that meet WCAG AA contrast, keyboard shortcuts and keyboard-reachable filters.
 - Standalone binaries for Windows, macOS and Linux.
 
 ### Security

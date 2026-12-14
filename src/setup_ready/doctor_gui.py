@@ -24,7 +24,6 @@ import sys
 
 from . import i18n, profiles, remedies
 from .gui_model import (  # noqa: F401 - re-exported: the GUI's public pure API
-    STATUS_COLOR,
     STATUS_SEV,
     STATUS_TAG,
     _atomic_write_text,
@@ -39,6 +38,7 @@ from .gui_model import (  # noqa: F401 - re-exported: the GUI's public pure API
     report_rows,
     row_detail,
     row_hint,
+    row_title,
     rows_by_category,
     summary_counts,
     summary_line,
@@ -60,6 +60,7 @@ if _HAVE_QT:
     from .gui_envs import EnvironmentsDialog
     from .gui_packages import PackagesDialog
     from .gui_widgets import (  # noqa: F401 - re-exported
+        ROLE_LABEL,
         ROLE_TARGET,
         _app_icon,
         _apply_theme,
@@ -80,6 +81,7 @@ if _HAVE_QT:
         _svg_icon,
         _theme_mode,
         _WorkerDialogMixin,
+        env_label,
     )
     from .gui_workers import (  # noqa: F401 - re-exported
         CheckWorker,
@@ -120,6 +122,9 @@ if _HAVE_QT:
                 QtCore.QSettings("setup-ready", "setup-ready").value("ui/profile", profiles.DEFAULT))
             self.resize(1040, 680)
             self.setMinimumSize(900, 600)              # keep both panes usable, never crushed
+            geo = self._settings.value("ui/geometry")
+            if isinstance(geo, (QtCore.QByteArray, bytes)):   # a corrupt value must not block start
+                self.restoreGeometry(geo)              # reopen where the user left the window
 
             self._build_actions()
             self._build_menu()
@@ -159,7 +164,7 @@ if _HAVE_QT:
             def _retheme(_s=None):
                 _apply_theme(app)
                 self._apply_action_icons()
-                self._apply_status_icons()
+                self._retint()                           # rows + tiles + dialog tables too
 
             try:
                 app.styleHints().colorSchemeChanged.connect(_retheme)
@@ -183,6 +188,7 @@ if _HAVE_QT:
             self.act_fixall = mk()
             self.act_fixall.triggered.connect(self.on_fix_all)
             self.act_export = mk()
+            self.act_export.setShortcut(QtGui.QKeySequence("Ctrl+S"))
             self.act_export.triggered.connect(self.on_export)
             self.act_problems = mk()
             self.act_problems.setCheckable(True)
@@ -192,6 +198,7 @@ if _HAVE_QT:
             self.act_environments = mk()
             self.act_environments.triggered.connect(self._open_environments)
             self.act_quit = mk()
+            self.act_quit.setShortcut(QtGui.QKeySequence("Ctrl+Q"))
             self.act_quit.triggered.connect(self.close)
             self.act_about = mk()
             self.act_about.triggered.connect(self.on_about)
@@ -257,6 +264,10 @@ if _HAVE_QT:
             tb.addAction(self.act_export)
             tb.addSeparator()
             tb.addAction(self.act_problems)
+            _pb = tb.widgetForAction(self.act_problems)
+            if _pb is not None:                          # a labeled toggle, not the picker's caption
+                _pb.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+            tb.addSeparator()
             self.profile_picker = QtWidgets.QComboBox()  # use-case lens: AI/training/labeling/...
             self.profile_picker.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
             self.profile_picker.setMaximumWidth(170)
@@ -275,7 +286,7 @@ if _HAVE_QT:
             tb.addWidget(self._env_pick_icon)
             self.env_picker = QtWidgets.QComboBox()      # choose the target env from the top bar
             self.env_picker.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-            self.env_picker.setMinimumContentsLength(14)
+            self.env_picker.setMinimumContentsLength(12)
             self.env_picker.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
             self.env_picker.setMaximumWidth(230)         # never let it expand across the toolbar
             self.env_picker.currentIndexChanged.connect(self._on_env_picked)
@@ -289,13 +300,15 @@ if _HAVE_QT:
             self._lang_btn = QtWidgets.QToolButton()     # the language menu, on the single top bar
             self._lang_btn.setMenu(self.menu_lang)
             self._lang_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
-            self._lang_btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+            self._lang_btn.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)   # globe; name in tooltip
             tb.addWidget(self._lang_btn)
             tb.addAction(self.act_about)
             self._toolbar = tb
             # single top bar: the toolbar IS the header, so the separate menubar row is hidden (its
             # menus stay populated for retranslate + as the language button's dropdown).
             self.menuBar().setVisible(False)
+            # the hidden menubar no longer carries the menu-only actions' shortcuts; the window does
+            self.addActions([self.act_quit, self.act_export])
             self._populate_env_picker()
 
         _TILE_SPECS = (("pass", "ok", "stat.pass", Status.OK),
@@ -326,6 +339,8 @@ if _HAVE_QT:
             for _sev, _tile in getattr(self, "_tiles", {}).items():
                 _tile.icon.setPixmap(_status_pixmap(_sev, theme.status_color(_sev, m), 16))
             self._rerender()
+            if self._pkg_dialog is not None:             # its outdated-row color is mode-specific
+                self._pkg_dialog._render_table()
 
         def _populate_env_picker(self):
             """Fill the top-bar env picker with the available target envs, preserving the selection.
@@ -334,8 +349,9 @@ if _HAVE_QT:
             self.env_picker.blockSignals(True)
             self.env_picker.clear()
             for label, py in envtype.list_target_pythons():
-                self.env_picker.addItem(label, py)
+                self.env_picker.addItem(env_label(label, self.lang), py)
                 self.env_picker.setItemData(self.env_picker.count() - 1, py, QtCore.Qt.ToolTipRole)
+                self.env_picker.setItemData(self.env_picker.count() - 1, label, ROLE_LABEL)
             if prev is not None:
                 for i in range(self.env_picker.count()):
                     if self.env_picker.itemData(i) == prev:
@@ -389,8 +405,11 @@ if _HAVE_QT:
             """Status-bar target reflects the interpreter the scan probes (the top-bar pick), not
             the frozen app's own sys.executable."""
             if hasattr(self, "lbl_target"):
-                self.lbl_target.setText(
-                    self._t("status.target", exe=self._scan_target() or sys.executable))
+                exe = self._scan_target() or sys.executable
+                full = self._t("status.target", exe=exe)
+                self.lbl_target.setText(self.lbl_target.fontMetrics().elidedText(
+                    full, QtCore.Qt.ElideMiddle, 380))   # long paths must not crowd the bar
+                self.lbl_target.setToolTip(exe)
 
         def _build_dashboard(self, root):
             from . import theme
@@ -454,23 +473,27 @@ if _HAVE_QT:
             self.verdict_card = QtWidgets.QFrame()
             self.verdict_card.setObjectName("verdictCard")
             vlay = QtWidgets.QHBoxLayout(self.verdict_card)
-            vlay.setContentsMargins(14, 10, 14, 10)
+            vlay.setContentsMargins(14, 6, 8, 6)
+            vlay.setSpacing(8)
             self.verdict = QtWidgets.QLabel("")
             self.verdict.setStyleSheet("font-size:15px; font-weight:bold; background:transparent;")
             self.verdict.setWordWrap(True)
             vlay.addWidget(self.verdict, 1)
+            # one header row: verdict, then the per-feature readiness badges, then the fix-all CTA
+            self.lbl_features = QtWidgets.QLabel("")
+            self.lbl_features.setProperty("muted", "true")
+            vlay.addWidget(self.lbl_features)
+            self._feat_box = QtWidgets.QHBoxLayout()   # badges only; the label persists
+            self._feat_box.setSpacing(6)
+            vlay.addLayout(self._feat_box)
+            self.btn_fixall = QtWidgets.QPushButton()  # labeled twin of the toolbar wrench
+            self.btn_fixall.clicked.connect(self.on_fix_all)
+            self.btn_fixall.setVisible(False)          # only while something needs fixing
+            vlay.addWidget(self.btn_fixall)
             root.addWidget(self.verdict_card)
             self._set_verdict_sev("scanning")
 
             self._build_dashboard(root)
-
-            feat_row = QtWidgets.QHBoxLayout()
-            self.lbl_features = QtWidgets.QLabel("")
-            feat_row.addWidget(self.lbl_features)
-            self._feat_box = QtWidgets.QHBoxLayout()   # badges only; the label/stretch persist
-            feat_row.addLayout(self._feat_box)
-            feat_row.addStretch(1)                     # legend dropped: the stat tiles + row icons
-            root.addLayout(feat_row)                   # already carry the pass/warn/fail/info meaning
 
             split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
             split.setChildrenCollapsible(False)        # neither pane can be dragged shut
@@ -504,11 +527,12 @@ if _HAVE_QT:
             self.lbl_env = QtWidgets.QLabel("")        # active environment (conda/venv/system)
             self.lbl_env.setToolTip(self._env.prefix)
             self.statusBar().addPermanentWidget(self.lbl_env)
-            self.lbl_target = QtWidgets.QLabel(
-                i18n.tr("status.target", self.lang, exe=self._scan_target() or sys.executable))
+            self.lbl_target = QtWidgets.QLabel("")
+            self._update_target_label()
             self.statusBar().addPermanentWidget(self.lbl_target)
             self.lbl_credit = QtWidgets.QLabel(i18n.tr("app.credit", self.lang))
-            self.lbl_credit.setStyleSheet("color:palette(mid); padding:0 6px;")
+            self.lbl_credit.setProperty("muted", "true")
+            self.lbl_credit.setStyleSheet("padding:0 6px;")
             self.statusBar().addPermanentWidget(self.lbl_credit)
 
         # --- i18n ---
@@ -527,6 +551,7 @@ if _HAVE_QT:
             self.menu_lang.setTitle(self._t("menu.language"))
             self.menu_help.setTitle(self._t("menu.help"))
             self._lang_btn.setText(self._t("menu.language"))   # language button on the single top bar
+            self._lang_btn.setToolTip(self._t("menu.language"))
             self._theme_btn.setToolTip(self._t("menu.theme"))  # icon-only theme button on the top bar
             self.env_picker.setToolTip(self._t("env.target_tip"))
             self._env_pick_icon.setToolTip(self._t("env.target_tip"))
@@ -535,7 +560,9 @@ if _HAVE_QT:
                 self.profile_picker.setItemText(
                     _i, self._t(profiles.get(self.profile_picker.itemData(_i)).label_key))
             for _sev, _ck, _cap, _st in self._TILE_SPECS:
-                self._tiles[_sev].caption.setText(self._t(_cap))
+                self._tiles[_sev].set_caption(self._t(_cap))
+                self._tiles[_sev].setToolTip(self._t("stat.tip"))
+            self.btn_fixall.setText(self._t("action.fixall"))
             for _b, _key in getattr(self, "_log_action_btns", []):
                 _b.setText(self._t(_key))
             self.act_rescan.setText(self._t("action.rescan"))
@@ -553,12 +580,20 @@ if _HAVE_QT:
             self.act_theme_auto.setText(self._t("theme.auto"))
             self.act_theme_light.setText(self._t("theme.light"))
             self.act_theme_dark.setText(self._t("theme.dark"))
+            for _a in (self.act_rescan, self.act_probe, self.act_fixall, self.act_export,
+                       self.act_problems, self.act_packages, self.act_environments, self.act_about):
+                _sc = _a.shortcut().toString(QtGui.QKeySequence.NativeText)
+                _a.setToolTip(f"{_a.text()} ({_sc})" if _sc else _a.text())   # icon-only: say it
             self.lbl_features.setText(self._t("features.title") + ":")
             self.activity_box.setTitle(self._t("activity.title"))
             self.log.setPlaceholderText(self._t("log.placeholder"))
-            self.lbl_env.setText(self._t(
-                "status.env", name=f"{self._env.manager} ({self._env.kind})"))
-            self.lbl_target.setText(self._t("status.target", exe=sys.executable))
+            _m, _k = self._env.manager, self._env.kind
+            self.lbl_env.setText(self._t("status.env", name=_m if _m == _k else f"{_m} ({_k})"))
+            self._update_target_label()
+            for _i in range(self.env_picker.count()):    # relabel only: no re-scan, same pick
+                _raw = self.env_picker.itemData(_i, ROLE_LABEL)
+                if _raw:
+                    self.env_picker.setItemText(_i, env_label(_raw, self.lang))
             self.lbl_credit.setText(self._t("app.credit"))
             self._update_scan_label()
             for d in self._dialogs():
@@ -576,6 +611,8 @@ if _HAVE_QT:
             if (self._worker is not None and self._worker.isRunning()) or self._dialog_busy():
                 return
             self._scan_state = "scanning"
+            self.verdict.setText(self._t("status.scanning"))
+            self._set_verdict_sev("scanning")
             self._set_busy(True)
             self._busy_overlay.start(self._t("status.scanning"))   # spinner over the report pane
             self._worker = CheckWorker(probe=self.act_probe.isChecked(),
@@ -625,6 +662,7 @@ if _HAVE_QT:
                     d.set_external_busy(busy)
             for b in self._remedy_btns:
                 b.setEnabled(not busy)
+            self.btn_fixall.setEnabled(not busy)
             self._update_scan_label()
 
         def _update_scan_label(self):
@@ -657,12 +695,19 @@ if _HAVE_QT:
                     self._body_lay.addWidget(vbox)
             shown_any = self._render_rows(problems_only, self._sev_filter)
             if not shown_any and not self._scan_failed:  # friendly empty state (problems-only)
+                from . import theme
                 ok = QtWidgets.QLabel(self._t("empty.noproblems"))
-                ok.setStyleSheet("color:#2e7d32; padding:12px; font-weight:bold;")
+                ok.setStyleSheet(f"color:{theme.status_color('pass', self._mode())}; "
+                                 "padding:12px; font-weight:bold;")
                 self._body_lay.addWidget(ok)
             self._body_lay.addStretch(1)                 # trailing stretch -> boxes top-align
             self._update_dashboard()
             self._render_verdict()
+            # the CTA follows the profile, like on_fix_all's plan: only rows this use case shows
+            self.btn_fixall.setVisible(not self._scan_failed and any(
+                r["status"] in (Status.WARN, Status.FAIL)
+                for cat, rows in rows_by_category(self.report).items() for r in rows
+                if profiles.shows(self._profile, cat, r.get("feature"))))
 
         def _render_badges(self):
             _clear_layout(self._feat_box)                # only the badges, never the label
@@ -671,6 +716,7 @@ if _HAVE_QT:
                     continue                             # only the current use case's feature badges
                 tag = "READY" if status is Status.OK else STATUS_TAG[status]
                 self._feat_box.addWidget(_badge(f"{feat} {tag}", STATUS_SEV[status]))
+            self.lbl_features.setVisible(self._feat_box.count() > 0)
 
         def _visible_rows(self, cat, rows, problems_only, sev):
             """Rows of one category shown under the current profile and filter."""
@@ -720,7 +766,10 @@ if _HAVE_QT:
             box.setObjectName("_verify")
             lay = QtWidgets.QVBoxLayout(box)
             header = QtWidgets.QHBoxLayout()
-            header.addStretch(1)
+            desc = QtWidgets.QLabel(self._t("verify.desc"))
+            desc.setProperty("muted", "true")
+            desc.setWordWrap(True)
+            header.addWidget(desc, 1)
             run_all = QtWidgets.QPushButton(self._t("test.runall"))
             run_all.clicked.connect(lambda _=False, ts=list(tests): self.run_tests(ts))
             run_all.setEnabled(not self._busy)
@@ -740,6 +789,7 @@ if _HAVE_QT:
             hb.addWidget(name)
             hb.addWidget(self._test_result_label(test.id), 1)
             btn = QtWidgets.QPushButton(self._t("test.run"))
+            btn.setProperty("secondary", "true")
             btn.setEnabled(not self._busy)
             btn.clicked.connect(lambda _=False, t=test: self.run_tests([t]))
             self._remedy_btns.append(btn)
@@ -747,18 +797,20 @@ if _HAVE_QT:
             return w
 
         def _test_result_label(self, test_id):
+            from . import theme
             res = self._test_results.get(test_id)
+            lab = QtWidgets.QLabel()
             if res is None:
-                text, color = self._t("test.pending"), "#888"
+                lab.setText(self._t("test.pending"))
+                lab.setProperty("muted", "true")
             else:
                 ok, detail = res
-                color = "#2e7d32" if ok else ("#c62828" if ok is False else "#f9a825")
+                sev = "pass" if ok else ("fail" if ok is False else "warn")
                 tag = "PASS" if ok else ("FAIL" if ok is False else "?")
-                text = f'<b style="color:{color};">{tag}</b> {_esc(detail)}'
-            lab = QtWidgets.QLabel(text)
+                lab.setText(f'<b style="color:{theme.status_color(sev, self._mode())};">{tag}</b> '
+                            f'{_esc(detail)}')
             lab.setTextFormat(QtCore.Qt.RichText)
             lab.setWordWrap(True)
-            lab.setStyleSheet(f"color:{color};")
             return lab
 
         def _row_widget(self, row):
@@ -772,15 +824,19 @@ if _HAVE_QT:
             ic = QtWidgets.QLabel()                       # a real vector status icon, not a glyph dot
             ic.setPixmap(_status_pixmap(sev, theme.status_color(sev, mode), 16))
             ic.setFixedWidth(18)
+            ic.setToolTip(self._t("stat." + sev))         # the icon's meaning, in words
+            ic.setAccessibleName(self._t("stat." + sev))
             hb.addWidget(ic, 0, QtCore.Qt.AlignTop)
             muted = theme.token("text_muted", mode)
-            line = f'<b>{_esc(row["name"])}</b> {_esc(row_detail(row, self.lang))}'
+            line = f'<b>{_esc(row_title(row, self.lang))}</b> {_esc(row_detail(row, self.lang))}'
             if row["hint"]:
                 line += (f'<br><span style="color:{muted};">'
                          f'{_esc(row_hint(row, self.lang))}</span>')
             lab = QtWidgets.QLabel(line)
             lab.setTextFormat(QtCore.Qt.RichText)
             lab.setWordWrap(True)
+            lab.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)   # copy a hint command
+            lab.setToolTip(row["name"])                  # the raw check id, for bug reports
             hb.addWidget(lab, 1)
             for rem in self._remedies_for_row(row):
                 hb.addWidget(self._remedy_button(rem))
@@ -797,8 +853,7 @@ if _HAVE_QT:
         def _remedy_button(self, rem):
             btn = QtWidgets.QPushButton(self._t(rem.label_key, **rem.fmt))
             btn.setEnabled(not self._busy)          # re-apply busy state to rebuilt buttons
-            if rem.danger:
-                btn.setStyleSheet("color:#8a5300;")
+            btn.setProperty("danger" if rem.danger else "secondary", "true")
             tips = []
             if rem.note_key:
                 tips.append(self._t(rem.note_key, **rem.fmt))
@@ -1056,6 +1111,7 @@ if _HAVE_QT:
             # subprocess and wait for both workers before teardown. _closing stops a worker's
             # queued completion callback from starting a NEW worker during teardown.
             self._closing = True
+            self._settings.setValue("ui/geometry", self.saveGeometry())
             for d in self._dialogs():             # each dialog's own worker is not among ours; its
                 d.close()                          # closeEvent cancels+waits its worker/_FsWorker
             for w in (self._test, self._remedy, self._worker):

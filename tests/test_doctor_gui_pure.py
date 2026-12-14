@@ -47,9 +47,17 @@ def test_verdict_key_and_counts():
     assert c["warn"] == 1 and set(c) == {"ok", "warn", "fail", "info"}
 
 
-def test_status_colors_cover_all_statuses():
+def test_status_tags_cover_all_statuses():
     for s in Status:
-        assert s in doctor_gui.STATUS_COLOR and s in doctor_gui.STATUS_TAG
+        assert s in doctor_gui.STATUS_SEV and s in doctor_gui.STATUS_TAG
+
+
+def test_row_title_is_human_and_falls_back_to_the_raw_id():
+    assert doctor_gui.row_title({"name": "python_version"}, "en") == "Python version"
+    assert doctor_gui.row_title({"name": "dep:core:numpy"}, "en") == "core feature"
+    assert doctor_gui.row_title({"name": "dep:core:numpy"}, "ko") == "core 기능"
+    assert doctor_gui.row_title({"name": "wheels:torch"}, "en") == "Wheel availability"
+    assert doctor_gui.row_title({"name": "brand_new_check"}, "en") == "brand_new_check"
 
 
 def test_missing_dist_names_excludes_torch():

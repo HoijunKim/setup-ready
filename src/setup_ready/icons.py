@@ -38,6 +38,9 @@ _PATHS = {
               '<path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5'
               'h2.5"/>'),
     "cancel": '<path d="M6 6l12 12M18 6 6 18"/>',
+    # control glyphs rendered to PNG for the stylesheet (combo arrow, checkbox tick)
+    "chevron_down": '<path d="M6 9l6 6 6-6"/>',
+    "check": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     # theme-menu icons
     "sun": ('<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.3M12 19.2v2.3M4.9 4.9l1.6 1.6'
             'M17.5 17.5l1.6 1.6M2.5 12h2.3M19.2 12h2.3M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/>'),

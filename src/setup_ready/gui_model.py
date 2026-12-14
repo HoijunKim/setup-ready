@@ -12,12 +12,6 @@ import sys
 from . import health, i18n, remedies, winproc
 from .health import CATEGORIES, Status
 
-STATUS_COLOR = {
-    Status.OK: "#2e7d32",     # green
-    Status.WARN: "#f9a825",   # amber
-    Status.FAIL: "#c62828",   # red
-    Status.INFO: "#607d8b",   # blue-grey
-}
 STATUS_TAG = {Status.OK: "PASS", Status.WARN: "WARN", Status.FAIL: "FAIL", Status.INFO: "INFO"}
 STATUS_SEV = {Status.OK: "pass", Status.WARN: "warn", Status.FAIL: "fail", Status.INFO: "info"}
 _VERDICT_KEY = {Status.OK: "verdict.ok", Status.INFO: "verdict.info",
@@ -41,6 +35,19 @@ def row_detail(row, lang):
     if key:
         return i18n.tr(key, lang, **(row.get("detail_args") or {}))
     return row["detail"]
+
+
+def row_title(row, lang):
+    """Human title for a report row: check.<name> from i18n. 'dep:<feature>:<dist>' reads as
+    '<feature> feature' (the detail already names the dist) and 'wheels:<dist>' as one shared
+    title. An unknown check falls back to its raw id, so a new check is never shown blank."""
+    name = row["name"]
+    kind, _, rest = name.partition(":")
+    if kind == "dep":
+        return i18n.tr("check.dep", lang, feature=rest.partition(":")[0])
+    key = "check." + (kind if rest else name)
+    title = i18n.tr(key, lang)
+    return name if title == key else title
 
 
 def row_hint(row, lang):

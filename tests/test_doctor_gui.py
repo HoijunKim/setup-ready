@@ -322,7 +322,9 @@ def test_packages_dialog_smoke():
         dlg = doctor_gui.PackagesDialog(lang="en", auto_refresh=False,
                                         env_lister=list)            # no initial pip list
         assert dlg.env_combo.count() >= 1                                  # target envs populated
-        assert dlg.env_combo.itemText(0).startswith("current")
+        assert dlg.env_combo.itemText(0).startswith("Current interpreter")   # translated label
+        dlg.retranslate("ko")
+        assert dlg.env_combo.itemText(0).startswith("현재 인터프리터")         # follows the language
 
         # an invalid spec is rejected without launching a worker
         QtWidgets.QMessageBox.warning = staticmethod(lambda *a, **k: None)
@@ -3822,3 +3824,107 @@ def test_check_worker_reports_a_scan_failure(monkeypatch):
     w.failed.connect(failed.append)
     w.run()
     assert failed == ["RuntimeError: health scan process failed (exit 2): boom"]
+
+
+def test_ui_polish_rows_tiles_cta_and_dialog_labels():
+    app = _qapp()
+    from PySide6 import QtCore, QtGui, QtWidgets
+    try:
+        win = doctor_gui.DoctorWindow()
+        win.lang = "en"
+        win._retranslate()
+        win.report = _report()
+        win._rerender()
+        # rows show a human title; the raw check id stays reachable in the tooltip
+        labels = [w for w in win._body.findChildren(QtWidgets.QLabel)
+                  if w.toolTip() == "dep:acquire:pyserial"]
+        assert labels and "acquire feature" in labels[0].text()
+        # a WARN report surfaces the labeled fix-all call to action; an all-OK one hides it
+        assert not win.btn_fixall.isHidden() and win.btn_fixall.text()
+        ok = HealthReport()
+        ok.add(Check("python_version", "system", Status.OK, "Python 3.13"))
+        win.report = ok
+        win._rerender()
+        assert win.btn_fixall.isHidden()
+        # tiles are keyboard filters with a spoken name
+        tile = win._tiles["pass"]
+        assert tile.focusPolicy() == QtCore.Qt.StrongFocus and tile.accessibleName() == "Pass: 1"
+        QtWidgets.QApplication.sendEvent(tile, QtGui.QKeyEvent(
+            QtCore.QEvent.KeyPress, QtCore.Qt.Key_Space, QtCore.Qt.NoModifier))
+        assert win._sev_filter == Status.OK
+        # a cleared row is hidden at once (no ghost frame before deleteLater runs)
+        box = QtWidgets.QLabel("x", win._body)
+        win._body_lay.addWidget(box)
+        doctor_gui._clear_layout(win._body_lay)
+        assert box.isHidden()
+        win._closing = True
+        win.close()
+
+        pkg = doctor_gui.PackagesDialog(lang="ko", auto_refresh=False, runner=lambda c, e: 0,
+                                        env_lister=list)
+        heads = [pkg.table.horizontalHeaderItem(i).text() for i in range(3)]
+        assert heads == ["패키지", "버전", "최신"]
+        pkg.retranslate("en")
+        assert pkg.table.horizontalHeaderItem(0).text() == "Package"
+        pkg.close()
+        env = doctor_gui.EnvironmentsDialog(lang="ko", runner=lambda c, e: 0, env_lister=list)
+        assert not any("{name}" in w.text() for w in env.findChildren(QtWidgets.QLabel))
+        env.close()
+    finally:
+        app.processEvents()
+
+
+def test_theme_assets_render_png_files_for_the_stylesheet():
+    _qapp()
+    import os as _os
+
+    from setup_ready.gui_widgets import _theme_assets
+    paths = _theme_assets("dark")
+    assert set(paths) == {"arrow", "check"}
+    assert all(_os.path.getsize(p) > 0 and "\\" not in p for p in paths.values())
+
+
+def test_ui_polish_review_followups():
+    app = _qapp()
+    import sys as _sys
+
+    from PySide6 import QtCore, QtGui, QtWidgets
+
+    from setup_ready import profiles
+    try:
+        # a corrupt stored geometry must not stop the window from starting
+        QtCore.QSettings("setup-ready", "setup-ready").setValue("ui/geometry", "garbage")
+        win = doctor_gui.DoctorWindow()
+        # menu-only actions keep their shortcuts although the menubar is hidden
+        assert win.act_export.shortcut() == QtGui.QKeySequence("Ctrl+S")
+        assert win.act_quit in win.actions() and win.act_export in win.actions()
+        # the top-bar 'current' entry relabels on a language switch without a re-scan
+        win.env_picker.clear()
+        win.env_picker.addItem("x", _sys.executable)
+        win.env_picker.setItemData(0, "current", doctor_gui.ROLE_LABEL)
+        win.lang = "en"
+        win._retranslate()
+        assert win.env_picker.itemText(0) == "Current interpreter"
+        # the fix-all CTA follows the profile: the only WARN row is an 'acquire' dependency
+        win.report = _report()
+        win._profile = profiles.get("training")
+        win._rerender()
+        assert win.btn_fixall.isHidden()
+        win._profile = profiles.get("acquisition")
+        win._rerender()
+        assert not win.btn_fixall.isHidden()
+        # a held Space toggles the tile filter once, not on every auto-repeat
+        tile = win._tiles["warn"]
+        for rep in (False, True, True):
+            QtWidgets.QApplication.sendEvent(tile, QtGui.QKeyEvent(
+                QtCore.QEvent.KeyPress, QtCore.Qt.Key_Space, QtCore.Qt.NoModifier, "", rep))
+        assert win._sev_filter == Status.WARN
+        win._closing = True
+        win.close()
+        # with the theme applied, push buttons take focus from Tab only (focus border = keyboard)
+        doctor_gui._apply_theme(app)
+        btn = QtWidgets.QPushButton("b")
+        btn.ensurePolished()
+        assert btn.focusPolicy() == QtCore.Qt.TabFocus
+    finally:
+        app.processEvents()

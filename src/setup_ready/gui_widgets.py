@@ -3,8 +3,11 @@ status badges, the busy overlay, KPI tiles, and theme/icon helpers.
 """
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 from collections.abc import Callable
 from typing import Any
 
@@ -16,6 +19,14 @@ from .gui_workers import PkgWorker, _EnvScanWorker
 
 # parallel combo-item role: the structured TargetEnv (the default role stays the python path string)
 ROLE_TARGET = QtCore.Qt.UserRole + 1
+# the raw list_target_pythons label of a top-bar env-picker item (relabelled on a language switch)
+ROLE_LABEL = QtCore.Qt.UserRole + 2
+
+
+def env_label(label, lang):
+    """Display text for an envtype.list_target_pythons label: the internal 'current' key reads
+    as a translated 'Current interpreter'; conda/venv names are shown as-is."""
+    return i18n.tr("env.current", lang) if label == "current" else label
 
 class _WorkerDialogMixin(QtWidgets.QDialog):
     """Shared worker/lock plumbing for the dialogs that drive a PkgWorker (PackagesDialog and
@@ -64,6 +75,10 @@ class _WorkerDialogMixin(QtWidgets.QDialog):
         self.lang = lang
         for apply in self._i18n:
             apply()
+        for i in range(self.env_combo.count()):             # the translated 'current' entry
+            t = self.env_combo.itemData(i, ROLE_TARGET)
+            if t is not None:
+                self.env_combo.setItemText(i, f"{env_label(t.label, lang)}  ({t.python_exe})")
 
     def select_python(self, py):
         """Select the combo item whose target python matches `py` (the DEFAULT-role contract), so
@@ -121,7 +136,7 @@ class _WorkerDialogMixin(QtWidgets.QDialog):
         self.env_combo.blockSignals(True)
         self.env_combo.clear()
         for i, (label, py) in enumerate(pys):
-            self.env_combo.addItem(f"{label}  ({py})", py)               # DEFAULT role == py
+            self.env_combo.addItem(f"{env_label(label, self.lang)}  ({py})", py)   # DEFAULT == py
             t = envtype.classify_target(label, py, conda_exe=self._conda_exe)
             self.env_combo.setItemData(i, t, ROLE_TARGET)                # structured identity
             if py == prev:
@@ -346,9 +361,9 @@ class _BusyOverlay(QtWidgets.QWidget):
                    QtCore.Qt.AlignmentFlag.AlignHCenter, self._text)
 
 class _StatTile(QtWidgets.QFrame):
-    """A dashboard KPI card: a soft-fill status icon chip + a big count + a caption. Severity is
-    carried by the 'chip' property (icon + count color); an optional on_click makes it actionable
-    (the FAIL tile filters to problems)."""
+    """A dashboard KPI card on one compact row: status icon + caption, then the count. Severity is
+    carried by the 'chip' property (left bar + count color). With on_click the tile is a filter
+    button: mouse click, or Space/Enter when it has keyboard focus (Tab reaches it)."""
     def __init__(self, sev, caption, on_click=None):
         super().__init__()
         self.setObjectName("statTile")
@@ -357,32 +372,46 @@ class _StatTile(QtWidgets.QFrame):
         self._on_click = on_click
         if on_click is not None:
             self.setCursor(QtCore.Qt.PointingHandCursor)
-        lay = QtWidgets.QVBoxLayout(self)
-        lay.setContentsMargins(14, 10, 14, 10)
-        lay.setSpacing(2)
-        top = QtWidgets.QHBoxLayout()
-        top.setContentsMargins(0, 0, 0, 0)
-        self.caption = QtWidgets.QLabel(caption)
-        self.caption.setObjectName("statCaption")
+            self.setFocusPolicy(QtCore.Qt.StrongFocus)
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(12, 6, 12, 6)
+        lay.setSpacing(8)
         self.icon = QtWidgets.QLabel()
         self.icon.setObjectName("statIcon")
         self.icon.setFixedSize(16, 16)
-        top.addWidget(self.caption)
-        top.addStretch(1)
-        top.addWidget(self.icon)
-        lay.addLayout(top)
+        self.caption = QtWidgets.QLabel(caption)
+        self.caption.setObjectName("statCaption")
         self.count_label = QtWidgets.QLabel("0")
         self.count_label.setObjectName("statCount")
         self.count_label.setProperty("chip", sev)
+        lay.addWidget(self.icon)
+        lay.addWidget(self.caption)
+        lay.addStretch(1)
         lay.addWidget(self.count_label)
+        self._sync_name()
+
+    def _sync_name(self):
+        self.setAccessibleName(f"{self.caption.text()}: {self.count_label.text()}")
+
+    def set_caption(self, text):
+        self.caption.setText(text)
+        self._sync_name()
 
     def set_count(self, n):
         self.count_label.setText(str(n))
+        self._sync_name()
 
     def mousePressEvent(self, ev):
         if self._on_click is not None:
             self._on_click()
         super().mousePressEvent(ev)
+
+    def keyPressEvent(self, ev):
+        if (self._on_click is not None and not ev.isAutoRepeat()      # a held key toggles once
+                and ev.key() in (QtCore.Qt.Key_Space, QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter)):
+            self._on_click()
+            return
+        super().keyPressEvent(ev)
 
 
 def _clear_layout(layout, keep_first=0):
@@ -390,6 +419,7 @@ def _clear_layout(layout, keep_first=0):
         item = layout.takeAt(keep_first)
         w = item.widget()
         if w is not None:
+            w.hide()                 # deleteLater runs a loop turn later; never paint a ghost frame
             w.deleteLater()
 
 def _check_by_name(report, name):
@@ -441,8 +471,44 @@ def _apply_theme(app):
     for name, hexv in theme.palette(mode).items():
         pal.setColor(roles[name], QtGui.QColor(hexv))
     app.setPalette(pal)
-    app.setStyleSheet(theme.qss(mode))
+    app.setStyleSheet(theme.qss(mode, _theme_assets(mode)))
+    if not _FOCUS_FILTER:
+        _FOCUS_FILTER.append(_TabFocusButtons(app))
+        app.installEventFilter(_FOCUS_FILTER[0])
     return mode
+
+
+class _TabFocusButtons(QtCore.QObject):
+    """Push buttons take focus from Tab only, never from a click, so the QSS :focus border marks
+    keyboard focus (style sheets have no :focus-visible) and a click leaves the typing focus
+    where it was."""
+    def eventFilter(self, obj, ev):
+        if ev.type() == QtCore.QEvent.Polish and isinstance(obj, QtWidgets.QPushButton):
+            obj.setFocusPolicy(QtCore.Qt.TabFocus)
+        return False
+
+
+_FOCUS_FILTER: list[_TabFocusButtons] = []
+
+
+_ASSET_DIR: list[str] = []          # the private per-process dir the QSS images live in
+
+
+def _theme_assets(mode):
+    """{"arrow", "check"} -> PNG paths for the stylesheet, rendered once per mode. A stylesheet can
+    only load images from files or compiled resources, so they go to a private mkdtemp dir that
+    is removed at exit."""
+    from . import icons, theme
+    if not _ASSET_DIR:
+        _ASSET_DIR.append(tempfile.mkdtemp(prefix="setup-ready-theme-"))
+        atexit.register(shutil.rmtree, _ASSET_DIR[0], True)
+    out = {}
+    for key, name, role in (("arrow", "chevron_down", "text_muted"), ("check", "check", "on_accent")):
+        path = os.path.join(_ASSET_DIR[0], f"{key}-{mode}.png")
+        if not os.path.exists(path):
+            _render_svg(icons.svg(name, theme.token(role, mode)), 16).save(path)
+        out[key] = path.replace("\\", "/")      # QSS url() wants forward slashes
+    return out
 
 def _render_svg(svg_str, size):
     """Render an SVG string to a crisp QPixmap at `size` px (device-pixel aware)."""
