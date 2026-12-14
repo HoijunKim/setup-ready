@@ -112,15 +112,22 @@ def _parse_file(path, state):
             # (a -c constraints file only pins versions; it never adds a requirement)
             if line.startswith(("-e", "--editable")):
                 skipped.append(line)
-            elif re.split(r"[\s=]", line, maxsplit=1)[0] not in _HARMLESS_OPTS:
+            elif not _harmless_options(line):
                 state["whole"] = True
         else:
-            req, *opts = re.split(r"\s--", line, maxsplit=1)
+            # like pip, the requirement ends at the first token starting with "-"
+            req, *opts = re.split(r"\s-", line, maxsplit=1)
             if opts:                     # --hash / per-package options: a split install drops them
                 state["whole"] = True
             lines.append(req.strip())
     r, s = _parse_lines(lines)
     return reqs + r, skipped + s
+
+
+def _harmless_options(line: str) -> bool:
+    """True only when EVERY option on the line is known-harmless (one line may hold several,
+    e.g. ``--pre --index-url URL``); non-option tokens are their values."""
+    return all(tok.split("=", 1)[0] in _HARMLESS_OPTS for tok in line.split() if tok.startswith("-"))
 
 
 def _read_text(path) -> str:

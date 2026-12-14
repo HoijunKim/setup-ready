@@ -117,7 +117,11 @@ def test_files_with_their_own_index_or_hashes_install_only_as_a_whole(tmp_path):
              "--extra-index=https://x.invalid\nacme-utils\n": True,   # optparse abbreviation
              "-c pins.txt\nacme-utils\n": True,                   # constraints may set an index
              "--trusted-host x.invalid\nacme-utils\n": True,
+             "--pre --index-url https://x.invalid\nacme-utils\n": True,   # several on a line
+             "acme-utils -i https://x.invalid\n": True,               # short option after it
              "--pre\nacme-utils\n": False,
+             "--pre --prefer-binary\nacme-utils\n": False,
+             "--no-binary :all:\nacme-utils\n": False,
              "--only-binary=:all:\nacme-utils\n": False}
     for i, (text, whole) in enumerate(cases.items()):
         f = tmp_path / f"r{i}.txt"
