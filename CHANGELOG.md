@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-14
+
 First public release.
 
 ### Added
@@ -21,3 +23,6 @@ First public release.
 
 ### Security
 - Child interpreters never import modules from the working directory being checked.
+
+[Unreleased]: https://github.com/HoijunKim/setup-ready/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/HoijunKim/setup-ready/releases/tag/v0.1.0
