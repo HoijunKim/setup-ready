@@ -348,7 +348,7 @@ def _run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
     try:
         # child_env() keeps a frozen binary's bundled libs off nvidia-smi's loader path.
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                           env=envprobe.child_env(), **winproc.no_window_kwargs())
+                           env=winproc.child_env(), **winproc.no_window_kwargs())
         return p.returncode, p.stdout or "", p.stderr or ""
     except (OSError, subprocess.SubprocessError) as e:
         return 127, "", str(e)
@@ -710,7 +710,7 @@ def _run_action(a: Action, assume_yes: bool, elevated: bool) -> dict:
         cmd = a.argv
     try:
         rc = subprocess.call(cmd, shell=use_shell,
-                             stdout=_child_stdout(), env=envprobe.child_env(),
+                             stdout=_child_stdout(), env=winproc.child_env(),
                              **winproc.no_window_kwargs())
     except OSError as e:                     # missing executable / bad cwd: report, never crash
         print(f"error: {e}", file=sys.stderr)
@@ -782,12 +782,22 @@ def render_report(state: dict, plan: Plan) -> str:
     return "\n".join(L)
 
 
+def interpreter_arg(value: str) -> str:
+    """``--python`` as typed: a bare name is looked up on PATH, a path is made absolute (Windows
+    cannot start a relative path written with forward slashes, such as .venv/Scripts/python)."""
+    if os.path.dirname(value):
+        return os.path.abspath(os.path.expanduser(value))
+    return shutil.which(value) or value
+
+
 def build_parser() -> argparse.ArgumentParser:
+    from . import __version__
     p = argparse.ArgumentParser(
-        prog="python -m setup_ready.doctor",
+        prog="setup-ready",
         description="Full-system health check (default), plus a PyTorch "
                     "provisioner that picks the right CUDA wheel for this machine. "
                     "With no provisioning flag it runs the health check.")
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("--json", action="store_true", help="emit a machine-readable JSON report")
     # --- health-check options (default action) --------------------------------
     p.add_argument("--probe", action="store_true",
@@ -813,11 +823,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="webcam index to open-probe (default 0)")
     p.add_argument("--port", default=None,
                    help="serial port to open-probe (e.g. COM3); never auto-picked")
-    p.add_argument("--python", metavar="PATH", default=None,
+    p.add_argument("--python", metavar="PATH", default=None, type=interpreter_arg,
                    help="Python interpreter to check the pipeline deps/torch against "
                         "(default: auto-detect; required target for the standalone binary)")
     p.add_argument("--gui", action="store_true",
-                   help="open the desktop GUI (needs the [gui] extra: PySide6)")
+                   help="open the desktop window (needs the [gui] extra: pywebview)")
     p.add_argument("--install", action="store_true", help="run the recommended torch install")
     p.add_argument("--use-ltt", action="store_true",
                    help="install via light-the-torch (auto-detect driver -> wheel)")
@@ -1152,7 +1162,7 @@ def isolated_local_report(probe=False, camera=0, port=None, only=None, runner=su
     if only:
         cmd += ["--only", *sorted(only)]           # last: nargs="+" swallows what follows
     p = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-               timeout=ISOLATED_SCAN_TIMEOUT, env=envprobe.child_env(),
+               timeout=ISOLATED_SCAN_TIMEOUT, env=winproc.child_env(),
                **winproc.no_window_kwargs())
     try:
         data = json.loads(p.stdout)
@@ -1221,6 +1231,8 @@ def _run_fix(args, report, python_exe=None) -> int:
                       *(["--index-url", url] if url else [])])
     if installable:
         steps.append([python_exe, "-m", "pip", "install", "--upgrade", *installable])
+    if steps and any(c.name == "pip" and c.status is health.Status.WARN for c in report.checks):
+        steps.insert(0, [python_exe, "-m", "ensurepip", "--upgrade"])   # no pip in the target
     if not steps:
         whole = next((c.hint_args["cmd"] for c in report.checks
                       if c.hint_key == "hint.req_whole_file"), None)
@@ -1257,7 +1269,7 @@ def _run_fix(args, report, python_exe=None) -> int:
 
 def _run_pip(cmd, log) -> int:
     try:
-        rc = subprocess.call(cmd, stdout=_child_stdout(), env=envprobe.child_env(),
+        rc = subprocess.call(cmd, stdout=_child_stdout(), env=winproc.child_env(),
                              **winproc.no_window_kwargs())
     except OSError as e:                          # target interpreter vanished / not executable
         print(f"[fix] could not run pip: {e}", file=log)
@@ -1387,8 +1399,8 @@ def main(argv: list[str] | None = None) -> int:
     health.ensure_utf8_stdout()
 
     if args.gui:
-        from . import doctor_gui
-        return doctor_gui.main()
+        from . import gui_web
+        return gui_web.main([])
 
     if args.verify:
         if bool(args.python) or is_frozen():

@@ -8,11 +8,16 @@ console window on Windows. ``CREATE_NO_WINDOW`` gives the child no console at al
 Windows, so the same call sites stay correct on macOS/Linux and in a normal interpreter."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
 # Only defined on Windows; 0 elsewhere so the OR below is a no-op.
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+# Variables the app set in its own environment for its window (the webview backend, Qt's
+# sandbox switch): pip, conda and the checked interpreters must not inherit them.
+APP_ONLY_ENV: set[str] = set()
 
 
 # ``python -c`` / ``-m`` put the working directory first on sys.path, so a numpy.py (or a
@@ -39,6 +44,26 @@ def no_window_kwargs(extra_flags: int = 0) -> dict:
     if sys.platform == "win32":
         return {"creationflags": CREATE_NO_WINDOW | extra_flags}
     return {"creationflags": extra_flags} if extra_flags else {}
+
+
+def child_env() -> dict:
+    """Environment for a spawned interpreter / pip. A PyInstaller onefile binary prepends
+    its extraction dir (_MEIPASS, full of bundled .so/.dylib) to LD_LIBRARY_PATH /
+    DYLD_LIBRARY_PATH and saves the original as ``*_ORIG``. A child that inherits the
+    polluted path can dlopen the bundle's mismatched libs (libssl/libstdc++/...) and die at
+    import, so restore the originals (or drop the var if it was bundle-only). Variables the app set
+    for its own window (``APP_ONLY_ENV``) are left out too."""
+    env = {k: v for k, v in os.environ.items() if k not in APP_ONLY_ENV}
+    if getattr(sys, "frozen", False):
+        # PyInstaller only sets/backs up the per-platform loader-path var; it never touches
+        # LD_PRELOAD / DYLD_INSERT_LIBRARIES, so those are always user-set - leave them.
+        for var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+            orig = env.get(var + "_ORIG")
+            if orig is not None:
+                env[var] = orig                 # restore what PyInstaller saved
+            elif var in env:
+                env.pop(var, None)              # bundle-only (no _ORIG) -> unset it
+    return env
 
 
 _SHELL_SPECIAL = frozenset(' \t<>|&;()^!~=*?"\'$')

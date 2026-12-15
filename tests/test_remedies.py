@@ -160,6 +160,19 @@ def test_fix_all_safe_runs_torch_first_then_one_pip_install():
     assert remedies.fix_all_safe(_rep(info), python_exe="PY") == []
 
 
+def test_a_target_without_pip_gets_ensurepip_first():
+    nopip = Check("pip", "system", Status.WARN, detail_key="detail.pip_missing")
+    c = Check("dep:vision:pyserial", "dependencies", Status.WARN, fix_dists=("pyserial",))
+    assert [r.id for r in remedies.remedies_for(nopip, _rep(nopip), python_exe="PY")] == ["ensurepip"]
+    plan = remedies.fix_all_safe(_rep(nopip, c), python_exe="PY")
+    assert [r.argv[1:3] for r in plan] == [["-m", "ensurepip"], ["-m", "pip"]]
+    assert plan[0].argv[0] == "PY"
+    one = remedies.remedies_for(c, _rep(nopip, c), python_exe="PY")
+    assert [r.id for r in remedies.with_pip(one, _rep(nopip, c))] == ["ensurepip", one[0].id]
+    assert remedies.with_pip(one, _rep(c)) == one                     # pip present: as is
+    assert remedies.fix_all_safe(_rep(nopip), python_exe="PY") == []  # nothing to install
+
+
 def _torch_state(torch, has_gpu=False, channel="cpu"):
     return {"gpu": {"has_gpu": has_gpu, "gpus": [], "driver_version": None, "cuda_max": None},
             "torch": torch, "recommended": {"channel": channel, "index_url": None, "reason": "r"},

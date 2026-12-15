@@ -1,0 +1,3054 @@
+{
+ "state": {
+  "en": {
+   "version": "0.1.0",
+   "lang": "en",
+   "theme": "auto",
+   "frozen": false,
+   "probe": false,
+   "profile": "all",
+   "profiles": [
+    {
+     "id": "all",
+     "label": "All use cases",
+     "kind": "overview"
+    },
+    {
+     "id": "pytorch",
+     "label": "PyTorch",
+     "kind": "preset"
+    },
+    {
+     "id": "huggingface",
+     "label": "Hugging Face",
+     "kind": "preset"
+    },
+    {
+     "id": "yolo",
+     "label": "YOLO (Ultralytics)",
+     "kind": "preset"
+    },
+    {
+     "id": "comfyui",
+     "label": "ComfyUI",
+     "kind": "preset"
+    },
+    {
+     "id": "whisper",
+     "label": "Whisper (speech)",
+     "kind": "preset"
+    },
+    {
+     "id": "llm",
+     "label": "Local LLM (llama.cpp)",
+     "kind": "preset"
+    },
+    {
+     "id": "vision",
+     "label": "OpenCV + MediaPipe",
+     "kind": "preset"
+    },
+    {
+     "id": "project",
+     "label": "My project folder",
+     "kind": "project"
+    }
+   ],
+   "project_dir": "",
+   "project_name": "",
+   "recent_projects": [],
+   "python": "",
+   "targets": [
+    {
+     "label": "current",
+     "python": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe",
+     "name": "Current interpreter"
+    },
+    {
+     "label": "conda: base",
+     "python": "C:\\Users\\you\\miniconda3\\python.exe",
+     "name": "conda: base"
+    },
+    {
+     "label": "conda: ml-env-1",
+     "python": "C:\\Users\\you\\miniconda3\\envs\\ml-env-1\\python.exe",
+     "name": "conda: ml-env-1"
+    },
+    {
+     "label": "conda: ml-env-2",
+     "python": "C:\\Users\\you\\miniconda3\\envs\\ml-env-2\\python.exe",
+     "name": "conda: ml-env-2"
+    }
+   ],
+   "target_label": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe",
+   "env": {
+    "manager": "venv",
+    "kind": "venv",
+    "prefix": "C:\\Users\\you\\Projects\\setup-ready\\.venv"
+   },
+   "scan": {
+    "state": "idle",
+    "failed": "",
+    "last": 1797311591.1202998
+   },
+   "report": {
+    "verdict": {
+     "text": "Usable, with warnings",
+     "sev": "warn"
+    },
+    "counts": {
+     "ok": 6,
+     "warn": 4,
+     "fail": 0,
+     "info": 13
+    },
+    "categories": [
+     {
+      "id": "system",
+      "title": "System",
+      "rows": [
+       {
+        "name": "python_version",
+        "sev": "pass",
+        "title": "Python version",
+        "detail": "Python 3.12.14",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "pip",
+        "sev": "warn",
+        "title": "pip",
+        "detail": "pip is not installed in this environment",
+        "hint": "packages cannot be installed until pip is added (python -m ensurepip --upgrade)",
+        "remedies": [
+         {
+          "id": "ensurepip",
+          "kind": "PIP",
+          "label": "Install pip",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m ensurepip --upgrade"
+         }
+        ]
+       },
+       {
+        "name": "environment",
+        "sev": "pass",
+        "title": "Active environment",
+        "detail": "venv [venv] '.venv' at C:\\Users\\you\\Projects\\setup-ready\\.venv",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "stdout_encoding",
+        "sev": "info",
+        "title": "Console encoding",
+        "detail": "stdout encoding: utf-8",
+        "hint": "",
+        "remedies": []
+       }
+      ]
+     },
+     {
+      "id": "dependencies",
+      "title": "Dependencies",
+      "rows": [
+       {
+        "name": "profile:pytorch",
+        "sev": "info",
+        "title": "PyTorch",
+        "detail": "0/3 packages - missing: torch, torchvision, numpy",
+        "hint": "setup-ready --profile pytorch --fix",
+        "remedies": [
+         {
+          "id": "torch",
+          "kind": "TORCH",
+          "label": "Install PyTorch (GPU build)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch torchvision"
+         },
+         {
+          "id": "pip:profile:pytorch:numpy",
+          "kind": "PIP",
+          "label": "Install numpy",
+          "danger": false,
+          "note": "Install PyTorch (GPU build) first: these packages depend on it, and pip alone picks the CPU-only wheel.",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade numpy"
+         }
+        ]
+       },
+       {
+        "name": "profile:huggingface",
+        "sev": "info",
+        "title": "Hugging Face",
+        "detail": "0/4 packages - missing: transformers, torch, accelerate, safetensors",
+        "hint": "setup-ready --profile huggingface --fix",
+        "remedies": [
+         {
+          "id": "torch",
+          "kind": "TORCH",
+          "label": "Install PyTorch (GPU build)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch"
+         },
+         {
+          "id": "pip:profile:huggingface",
+          "kind": "PIP",
+          "label": "Install missing packages (3)",
+          "danger": false,
+          "note": "Install PyTorch (GPU build) first: these packages depend on it, and pip alone picks the CPU-only wheel.",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade transformers accelerate safetensors"
+         }
+        ]
+       },
+       {
+        "name": "profile:yolo",
+        "sev": "info",
+        "title": "YOLO (Ultralytics)",
+        "detail": "0/4 packages - missing: ultralytics, torch, torchvision, opencv-python",
+        "hint": "setup-ready --profile yolo --fix",
+        "remedies": [
+         {
+          "id": "torch",
+          "kind": "TORCH",
+          "label": "Install PyTorch (GPU build)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade \"torch>=1.8.0\" \"torchvision>=0.9.0\""
+         },
+         {
+          "id": "pip:profile:yolo",
+          "kind": "PIP",
+          "label": "Install missing packages (2)",
+          "danger": false,
+          "note": "Install PyTorch (GPU build) first: these packages depend on it, and pip alone picks the CPU-only wheel.",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade ultralytics \"opencv-python>=4.7.0\""
+         }
+        ]
+       },
+       {
+        "name": "profile:comfyui",
+        "sev": "info",
+        "title": "ComfyUI",
+        "detail": "0/11 packages - missing: torch, torchvision, torchsde, numpy, einops, transformers, safetensors, aiohttp, av, kornia, spandrel",
+        "hint": "setup-ready --profile comfyui --fix",
+        "remedies": [
+         {
+          "id": "torch",
+          "kind": "TORCH",
+          "label": "Install PyTorch (GPU build)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch torchvision"
+         },
+         {
+          "id": "pip:profile:comfyui",
+          "kind": "PIP",
+          "label": "Install missing packages (9)",
+          "danger": false,
+          "note": "Install PyTorch (GPU build) first: these packages depend on it, and pip alone picks the CPU-only wheel.",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torchsde \"numpy>=1.25.0\" einops \"transformers>=4.50.3\" \"safetensors>=0.4.2\" \"aiohttp>=3.11.8\" \"av>=17.1.0\" \"kornia>=0.7.1\" spandrel"
+         }
+        ]
+       },
+       {
+        "name": "profile:whisper",
+        "sev": "info",
+        "title": "Whisper (speech)",
+        "detail": "0/4 packages - missing: openai-whisper, torch, numba, tiktoken, ffmpeg (command)",
+        "hint": "setup-ready --profile whisper --fix",
+        "remedies": [
+         {
+          "id": "torch",
+          "kind": "TORCH",
+          "label": "Install PyTorch (GPU build)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch"
+         },
+         {
+          "id": "pip:profile:whisper",
+          "kind": "PIP",
+          "label": "Install missing packages (3)",
+          "danger": false,
+          "note": "Install PyTorch (GPU build) first: these packages depend on it, and pip alone picks the CPU-only wheel.",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade openai-whisper numba tiktoken"
+         }
+        ]
+       },
+       {
+        "name": "profile:llm",
+        "sev": "info",
+        "title": "Local LLM (llama.cpp)",
+        "detail": "0/1 packages - missing: llama-cpp-python",
+        "hint": "setup-ready --profile llm --fix",
+        "remedies": [
+         {
+          "id": "pip:profile:llm:llama-cpp-python",
+          "kind": "PIP",
+          "label": "Install llama-cpp-python",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade llama-cpp-python"
+         }
+        ]
+       },
+       {
+        "name": "profile:vision",
+        "sev": "info",
+        "title": "OpenCV + MediaPipe",
+        "detail": "0/3 packages - missing: opencv-python, mediapipe, numpy",
+        "hint": "setup-ready --profile vision --fix",
+        "remedies": [
+         {
+          "id": "pip:profile:vision",
+          "kind": "PIP",
+          "label": "Install missing packages (3)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade opencv-python mediapipe numpy"
+         }
+        ]
+       },
+       {
+        "name": "numpy_abi",
+        "sev": "info",
+        "title": "NumPy ABI compatibility",
+        "detail": "numpy not importable - skipped",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "opencv_gui",
+        "sev": "info",
+        "title": "OpenCV GUI support",
+        "detail": "opencv not installed",
+        "hint": "",
+        "remedies": []
+       }
+      ]
+     },
+     {
+      "id": "gpu/torch",
+      "title": "GPU / Torch",
+      "rows": [
+       {
+        "name": "gpu_driver",
+        "sev": "pass",
+        "title": "GPU driver",
+        "detail": "NVIDIA GeForce RTX 3090; driver None (max CUDA None)",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "torch_build",
+        "sev": "warn",
+        "title": "PyTorch build",
+        "detail": "torch not installed",
+        "hint": "install the recommended build: C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch --index-url https://download.pytorch.org/whl/cpu  (or --install)",
+        "remedies": [
+         {
+          "id": "torch",
+          "kind": "TORCH",
+          "label": "Install PyTorch (GPU build)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch"
+         }
+        ]
+       },
+       {
+        "name": "torch_reco",
+        "sev": "info",
+        "title": "PyTorch recommendation",
+        "detail": "recommended channel: cpu - NVIDIA GPU present but its CUDA version is unknown (old driver / nvidia-smi header) - CPU build; update the driver for a CUDA wheel.",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "accelerators",
+        "sev": "info",
+        "title": "ONNX accelerators",
+        "detail": "onnxruntime not installed - install it to detect/test GPU/NPU accelerators",
+        "hint": "pip install onnxruntime-directml (Windows) enables DirectML GPU/NPU",
+        "remedies": [
+         {
+          "id": "pip:onnxruntime",
+          "kind": "PIP",
+          "label": "Install ONNX Runtime (GPU/NPU)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade onnxruntime-directml"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "devices",
+      "title": "Devices",
+      "rows": [
+       {
+        "name": "webcam",
+        "sev": "warn",
+        "title": "Webcam",
+        "detail": "opencv not installed",
+        "hint": "pip install opencv-python",
+        "remedies": [
+         {
+          "id": "pip:webcam:opencv-python",
+          "kind": "PIP",
+          "label": "Install opencv-python",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade opencv-python"
+         }
+        ]
+       },
+       {
+        "name": "serial",
+        "sev": "warn",
+        "title": "Serial device",
+        "detail": "pyserial not installed - cannot enumerate ports",
+        "hint": "pip install pyserial",
+        "remedies": [
+         {
+          "id": "pip:serial:pyserial",
+          "kind": "PIP",
+          "label": "Install pyserial",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade pyserial"
+         }
+        ]
+       },
+       {
+        "name": "videowriter",
+        "sev": "info",
+        "title": "Video encoder",
+        "detail": "opencv not installed",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "camera_privacy",
+        "sev": "pass",
+        "title": "Camera privacy setting",
+        "detail": "Windows camera access: Allow",
+        "hint": "",
+        "remedies": []
+       }
+      ]
+     },
+     {
+      "id": "workspace",
+      "title": "Workspace",
+      "rows": [
+       {
+        "name": "out_writable",
+        "sev": "pass",
+        "title": "Output folder access",
+        "detail": "writable: C:\\Users\\you\\Projects\\setup-ready",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "disk_headroom",
+        "sev": "pass",
+        "title": "Free disk space",
+        "detail": "135.1 GB free on C:\\Users\\you\\Projects\\setup-ready",
+        "hint": "",
+        "remedies": []
+       }
+      ]
+     }
+    ],
+    "presets": [
+     {
+      "id": "pytorch",
+      "label": "PyTorch",
+      "ready": false,
+      "have": 0,
+      "total": 3,
+      "missing": "torch, torchvision, numpy",
+      "remedies": [
+       {
+        "id": "torch",
+        "kind": "TORCH",
+        "label": "Install PyTorch (GPU build)",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch torchvision"
+       },
+       {
+        "id": "pip:profile:pytorch:numpy",
+        "kind": "PIP",
+        "label": "Install numpy",
+        "danger": false,
+        "note": "Install PyTorch (GPU build) first: these packages depend on it, and pip alone picks the CPU-only wheel.",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade numpy"
+       }
+      ]
+     },
+     {
+      "id": "huggingface",
+      "label": "Hugging Face",
+      "ready": false,
+      "have": 0,
+      "total": 4,
+      "missing": "transformers, torch, accelerate, safetensors",
+      "remedies": [
+       {
+        "id": "torch",
+        "kind": "TORCH",
+        "label": "Install PyTorch (GPU build)",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch"
+       },
+       {
+        "id": "pip:profile:huggingface",
+        "kind": "PIP",
+        "label": "Install missing packages (3)",
+        "danger": false,
+        "note": "Install PyTorch (GPU build) first: these packages depend on it, and pip alone picks the CPU-only wheel.",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade transformers accelerate safetensors"
+       }
+      ]
+     },
+     {
+      "id": "yolo",
+      "label": "YOLO (Ultralytics)",
+      "ready": false,
+      "have": 0,
+      "total": 4,
+      "missing": "ultralytics, torch, torchvision, opencv-python",
+      "remedies": [
+       {
+        "id": "torch",
+        "kind": "TORCH",
+        "label": "Install PyTorch (GPU build)",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade \"torch>=1.8.0\" \"torchvision>=0.9.0\""
+       },
+       {
+        "id": "pip:profile:yolo",
+        "kind": "PIP",
+        "label": "Install missing packages (2)",
+        "danger": false,
+        "note": "Install PyTorch (GPU build) first: these packages depend on it, and pip alone picks the CPU-only wheel.",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade ultralytics \"opencv-python>=4.7.0\""
+       }
+      ]
+     },
+     {
+      "id": "comfyui",
+      "label": "ComfyUI",
+      "ready": false,
+      "have": 0,
+      "total": 11,
+      "missing": "torch, torchvision, torchsde, numpy, einops, transformers, safetensors, aiohttp, av, kornia, spandrel",
+      "remedies": [
+       {
+        "id": "torch",
+        "kind": "TORCH",
+        "label": "Install PyTorch (GPU build)",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch torchvision"
+       },
+       {
+        "id": "pip:profile:comfyui",
+        "kind": "PIP",
+        "label": "Install missing packages (9)",
+        "danger": false,
+        "note": "Install PyTorch (GPU build) first: these packages depend on it, and pip alone picks the CPU-only wheel.",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torchsde \"numpy>=1.25.0\" einops \"transformers>=4.50.3\" \"safetensors>=0.4.2\" \"aiohttp>=3.11.8\" \"av>=17.1.0\" \"kornia>=0.7.1\" spandrel"
+       }
+      ]
+     },
+     {
+      "id": "whisper",
+      "label": "Whisper (speech)",
+      "ready": false,
+      "have": 0,
+      "total": 4,
+      "missing": "openai-whisper, torch, numba, tiktoken, ffmpeg (command)",
+      "remedies": [
+       {
+        "id": "torch",
+        "kind": "TORCH",
+        "label": "Install PyTorch (GPU build)",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch"
+       },
+       {
+        "id": "pip:profile:whisper",
+        "kind": "PIP",
+        "label": "Install missing packages (3)",
+        "danger": false,
+        "note": "Install PyTorch (GPU build) first: these packages depend on it, and pip alone picks the CPU-only wheel.",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade openai-whisper numba tiktoken"
+       }
+      ]
+     },
+     {
+      "id": "llm",
+      "label": "Local LLM (llama.cpp)",
+      "ready": false,
+      "have": 0,
+      "total": 1,
+      "missing": "llama-cpp-python",
+      "remedies": [
+       {
+        "id": "pip:profile:llm:llama-cpp-python",
+        "kind": "PIP",
+        "label": "Install llama-cpp-python",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade llama-cpp-python"
+       }
+      ]
+     },
+     {
+      "id": "vision",
+      "label": "OpenCV + MediaPipe",
+      "ready": false,
+      "have": 0,
+      "total": 3,
+      "missing": "opencv-python, mediapipe, numpy",
+      "remedies": [
+       {
+        "id": "pip:profile:vision",
+        "kind": "PIP",
+        "label": "Install missing packages (3)",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade opencv-python mediapipe numpy"
+       }
+      ]
+     }
+    ],
+    "fixall": {
+     "available": true,
+     "steps": 2,
+     "needs_target": false
+    }
+   },
+   "tests": [
+    {
+     "id": "accelerator",
+     "label": "GPU / NPU test",
+     "result": null
+    },
+    {
+     "id": "cpu",
+     "label": "CPU compute test",
+     "result": null
+    },
+    {
+     "id": "camera",
+     "label": "Camera capture test",
+     "result": null
+    }
+   ],
+   "busy": false,
+   "job": null
+  },
+  "ko": {
+   "version": "0.1.0",
+   "lang": "ko",
+   "theme": "auto",
+   "frozen": false,
+   "probe": false,
+   "profile": "all",
+   "profiles": [
+    {
+     "id": "all",
+     "label": "전체 용도",
+     "kind": "overview"
+    },
+    {
+     "id": "pytorch",
+     "label": "PyTorch",
+     "kind": "preset"
+    },
+    {
+     "id": "huggingface",
+     "label": "Hugging Face",
+     "kind": "preset"
+    },
+    {
+     "id": "yolo",
+     "label": "YOLO (Ultralytics)",
+     "kind": "preset"
+    },
+    {
+     "id": "comfyui",
+     "label": "ComfyUI",
+     "kind": "preset"
+    },
+    {
+     "id": "whisper",
+     "label": "Whisper (음성 인식)",
+     "kind": "preset"
+    },
+    {
+     "id": "llm",
+     "label": "로컬 LLM (llama.cpp)",
+     "kind": "preset"
+    },
+    {
+     "id": "vision",
+     "label": "OpenCV + MediaPipe",
+     "kind": "preset"
+    },
+    {
+     "id": "project",
+     "label": "내 프로젝트 폴더",
+     "kind": "project"
+    }
+   ],
+   "project_dir": "",
+   "project_name": "",
+   "recent_projects": [],
+   "python": "",
+   "targets": [
+    {
+     "label": "current",
+     "python": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe",
+     "name": "현재 인터프리터"
+    },
+    {
+     "label": "conda: base",
+     "python": "C:\\Users\\you\\miniconda3\\python.exe",
+     "name": "conda: base"
+    },
+    {
+     "label": "conda: ml-env-1",
+     "python": "C:\\Users\\you\\miniconda3\\envs\\ml-env-1\\python.exe",
+     "name": "conda: ml-env-1"
+    },
+    {
+     "label": "conda: ml-env-2",
+     "python": "C:\\Users\\you\\miniconda3\\envs\\ml-env-2\\python.exe",
+     "name": "conda: ml-env-2"
+    }
+   ],
+   "target_label": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe",
+   "env": {
+    "manager": "venv",
+    "kind": "venv",
+    "prefix": "C:\\Users\\you\\Projects\\setup-ready\\.venv"
+   },
+   "scan": {
+    "state": "idle",
+    "failed": "",
+    "last": 1797311591.1202998
+   },
+   "report": {
+    "verdict": {
+     "text": "사용 가능, 경고 있음",
+     "sev": "warn"
+    },
+    "counts": {
+     "ok": 6,
+     "warn": 4,
+     "fail": 0,
+     "info": 13
+    },
+    "categories": [
+     {
+      "id": "system",
+      "title": "시스템",
+      "rows": [
+       {
+        "name": "python_version",
+        "sev": "pass",
+        "title": "파이썬 버전",
+        "detail": "Python 3.12.14",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "pip",
+        "sev": "warn",
+        "title": "pip",
+        "detail": "이 환경에는 pip가 없습니다",
+        "hint": "pip를 먼저 설치해야 패키지를 설치할 수 있습니다 (python -m ensurepip --upgrade)",
+        "remedies": [
+         {
+          "id": "ensurepip",
+          "kind": "PIP",
+          "label": "pip 설치",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m ensurepip --upgrade"
+         }
+        ]
+       },
+       {
+        "name": "environment",
+        "sev": "pass",
+        "title": "활성 환경",
+        "detail": "venv [venv] '.venv' 위치 C:\\Users\\you\\Projects\\setup-ready\\.venv",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "stdout_encoding",
+        "sev": "info",
+        "title": "콘솔 인코딩",
+        "detail": "stdout 인코딩: utf-8",
+        "hint": "",
+        "remedies": []
+       }
+      ]
+     },
+     {
+      "id": "dependencies",
+      "title": "의존성",
+      "rows": [
+       {
+        "name": "profile:pytorch",
+        "sev": "info",
+        "title": "PyTorch",
+        "detail": "패키지 0/3 - 누락: torch, torchvision, numpy",
+        "hint": "setup-ready --profile pytorch --fix",
+        "remedies": [
+         {
+          "id": "torch",
+          "kind": "TORCH",
+          "label": "PyTorch 설치 (GPU 빌드)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch torchvision"
+         },
+         {
+          "id": "pip:profile:pytorch:numpy",
+          "kind": "PIP",
+          "label": "numpy 설치",
+          "danger": false,
+          "note": "PyTorch(GPU 빌드)를 먼저 설치하세요: 이 패키지들이 torch를 쓰며, pip만 쓰면 CPU 전용 휠이 설치됩니다.",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade numpy"
+         }
+        ]
+       },
+       {
+        "name": "profile:huggingface",
+        "sev": "info",
+        "title": "Hugging Face",
+        "detail": "패키지 0/4 - 누락: transformers, torch, accelerate, safetensors",
+        "hint": "setup-ready --profile huggingface --fix",
+        "remedies": [
+         {
+          "id": "torch",
+          "kind": "TORCH",
+          "label": "PyTorch 설치 (GPU 빌드)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch"
+         },
+         {
+          "id": "pip:profile:huggingface",
+          "kind": "PIP",
+          "label": "누락 패키지 설치 (3)",
+          "danger": false,
+          "note": "PyTorch(GPU 빌드)를 먼저 설치하세요: 이 패키지들이 torch를 쓰며, pip만 쓰면 CPU 전용 휠이 설치됩니다.",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade transformers accelerate safetensors"
+         }
+        ]
+       },
+       {
+        "name": "profile:yolo",
+        "sev": "info",
+        "title": "YOLO (Ultralytics)",
+        "detail": "패키지 0/4 - 누락: ultralytics, torch, torchvision, opencv-python",
+        "hint": "setup-ready --profile yolo --fix",
+        "remedies": [
+         {
+          "id": "torch",
+          "kind": "TORCH",
+          "label": "PyTorch 설치 (GPU 빌드)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade \"torch>=1.8.0\" \"torchvision>=0.9.0\""
+         },
+         {
+          "id": "pip:profile:yolo",
+          "kind": "PIP",
+          "label": "누락 패키지 설치 (2)",
+          "danger": false,
+          "note": "PyTorch(GPU 빌드)를 먼저 설치하세요: 이 패키지들이 torch를 쓰며, pip만 쓰면 CPU 전용 휠이 설치됩니다.",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade ultralytics \"opencv-python>=4.7.0\""
+         }
+        ]
+       },
+       {
+        "name": "profile:comfyui",
+        "sev": "info",
+        "title": "ComfyUI",
+        "detail": "패키지 0/11 - 누락: torch, torchvision, torchsde, numpy, einops, transformers, safetensors, aiohttp, av, kornia, spandrel",
+        "hint": "setup-ready --profile comfyui --fix",
+        "remedies": [
+         {
+          "id": "torch",
+          "kind": "TORCH",
+          "label": "PyTorch 설치 (GPU 빌드)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch torchvision"
+         },
+         {
+          "id": "pip:profile:comfyui",
+          "kind": "PIP",
+          "label": "누락 패키지 설치 (9)",
+          "danger": false,
+          "note": "PyTorch(GPU 빌드)를 먼저 설치하세요: 이 패키지들이 torch를 쓰며, pip만 쓰면 CPU 전용 휠이 설치됩니다.",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torchsde \"numpy>=1.25.0\" einops \"transformers>=4.50.3\" \"safetensors>=0.4.2\" \"aiohttp>=3.11.8\" \"av>=17.1.0\" \"kornia>=0.7.1\" spandrel"
+         }
+        ]
+       },
+       {
+        "name": "profile:whisper",
+        "sev": "info",
+        "title": "Whisper (음성 인식)",
+        "detail": "패키지 0/4 - 누락: openai-whisper, torch, numba, tiktoken, ffmpeg (command)",
+        "hint": "setup-ready --profile whisper --fix",
+        "remedies": [
+         {
+          "id": "torch",
+          "kind": "TORCH",
+          "label": "PyTorch 설치 (GPU 빌드)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch"
+         },
+         {
+          "id": "pip:profile:whisper",
+          "kind": "PIP",
+          "label": "누락 패키지 설치 (3)",
+          "danger": false,
+          "note": "PyTorch(GPU 빌드)를 먼저 설치하세요: 이 패키지들이 torch를 쓰며, pip만 쓰면 CPU 전용 휠이 설치됩니다.",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade openai-whisper numba tiktoken"
+         }
+        ]
+       },
+       {
+        "name": "profile:llm",
+        "sev": "info",
+        "title": "로컬 LLM (llama.cpp)",
+        "detail": "패키지 0/1 - 누락: llama-cpp-python",
+        "hint": "setup-ready --profile llm --fix",
+        "remedies": [
+         {
+          "id": "pip:profile:llm:llama-cpp-python",
+          "kind": "PIP",
+          "label": "llama-cpp-python 설치",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade llama-cpp-python"
+         }
+        ]
+       },
+       {
+        "name": "profile:vision",
+        "sev": "info",
+        "title": "OpenCV + MediaPipe",
+        "detail": "패키지 0/3 - 누락: opencv-python, mediapipe, numpy",
+        "hint": "setup-ready --profile vision --fix",
+        "remedies": [
+         {
+          "id": "pip:profile:vision",
+          "kind": "PIP",
+          "label": "누락 패키지 설치 (3)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade opencv-python mediapipe numpy"
+         }
+        ]
+       },
+       {
+        "name": "numpy_abi",
+        "sev": "info",
+        "title": "NumPy ABI 호환성",
+        "detail": "numpy import 불가 - 건너뜀",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "opencv_gui",
+        "sev": "info",
+        "title": "OpenCV GUI 지원",
+        "detail": "opencv 미설치",
+        "hint": "",
+        "remedies": []
+       }
+      ]
+     },
+     {
+      "id": "gpu/torch",
+      "title": "GPU / Torch",
+      "rows": [
+       {
+        "name": "gpu_driver",
+        "sev": "pass",
+        "title": "GPU 드라이버",
+        "detail": "NVIDIA GeForce RTX 3090; driver None (max CUDA None)",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "torch_build",
+        "sev": "warn",
+        "title": "PyTorch 빌드",
+        "detail": "torch not installed",
+        "hint": "권장 빌드 설치: C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch --index-url https://download.pytorch.org/whl/cpu  (또는 --install)",
+        "remedies": [
+         {
+          "id": "torch",
+          "kind": "TORCH",
+          "label": "PyTorch 설치 (GPU 빌드)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch"
+         }
+        ]
+       },
+       {
+        "name": "torch_reco",
+        "sev": "info",
+        "title": "PyTorch 권장 설치",
+        "detail": "recommended channel: cpu - NVIDIA GPU present but its CUDA version is unknown (old driver / nvidia-smi header) - CPU build; update the driver for a CUDA wheel.",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "accelerators",
+        "sev": "info",
+        "title": "ONNX 가속기",
+        "detail": "onnxruntime 미설치 - GPU/NPU 가속기 감지/테스트하려면 설치하세요",
+        "hint": "pip install onnxruntime-directml (Windows) 로 DirectML GPU/NPU 활성화",
+        "remedies": [
+         {
+          "id": "pip:onnxruntime",
+          "kind": "PIP",
+          "label": "ONNX Runtime 설치 (GPU/NPU)",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade onnxruntime-directml"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "devices",
+      "title": "장치",
+      "rows": [
+       {
+        "name": "webcam",
+        "sev": "warn",
+        "title": "웹캠",
+        "detail": "opencv 미설치",
+        "hint": "pip install opencv-python",
+        "remedies": [
+         {
+          "id": "pip:webcam:opencv-python",
+          "kind": "PIP",
+          "label": "opencv-python 설치",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade opencv-python"
+         }
+        ]
+       },
+       {
+        "name": "serial",
+        "sev": "warn",
+        "title": "시리얼 장치",
+        "detail": "pyserial 미설치 - 포트를 열거할 수 없음",
+        "hint": "pip install pyserial",
+        "remedies": [
+         {
+          "id": "pip:serial:pyserial",
+          "kind": "PIP",
+          "label": "pyserial 설치",
+          "danger": false,
+          "note": "",
+          "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade pyserial"
+         }
+        ]
+       },
+       {
+        "name": "videowriter",
+        "sev": "info",
+        "title": "비디오 인코더",
+        "detail": "opencv 미설치",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "camera_privacy",
+        "sev": "pass",
+        "title": "카메라 개인정보 설정",
+        "detail": "Windows 카메라 접근: Allow",
+        "hint": "",
+        "remedies": []
+       }
+      ]
+     },
+     {
+      "id": "workspace",
+      "title": "작업 공간",
+      "rows": [
+       {
+        "name": "out_writable",
+        "sev": "pass",
+        "title": "출력 폴더 쓰기 권한",
+        "detail": "쓰기 가능: C:\\Users\\you\\Projects\\setup-ready",
+        "hint": "",
+        "remedies": []
+       },
+       {
+        "name": "disk_headroom",
+        "sev": "pass",
+        "title": "디스크 여유 공간",
+        "detail": "C:\\Users\\you\\Projects\\setup-ready에 135.1 GB 여유",
+        "hint": "",
+        "remedies": []
+       }
+      ]
+     }
+    ],
+    "presets": [
+     {
+      "id": "pytorch",
+      "label": "PyTorch",
+      "ready": false,
+      "have": 0,
+      "total": 3,
+      "missing": "torch, torchvision, numpy",
+      "remedies": [
+       {
+        "id": "torch",
+        "kind": "TORCH",
+        "label": "PyTorch 설치 (GPU 빌드)",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch torchvision"
+       },
+       {
+        "id": "pip:profile:pytorch:numpy",
+        "kind": "PIP",
+        "label": "numpy 설치",
+        "danger": false,
+        "note": "PyTorch(GPU 빌드)를 먼저 설치하세요: 이 패키지들이 torch를 쓰며, pip만 쓰면 CPU 전용 휠이 설치됩니다.",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade numpy"
+       }
+      ]
+     },
+     {
+      "id": "huggingface",
+      "label": "Hugging Face",
+      "ready": false,
+      "have": 0,
+      "total": 4,
+      "missing": "transformers, torch, accelerate, safetensors",
+      "remedies": [
+       {
+        "id": "torch",
+        "kind": "TORCH",
+        "label": "PyTorch 설치 (GPU 빌드)",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch"
+       },
+       {
+        "id": "pip:profile:huggingface",
+        "kind": "PIP",
+        "label": "누락 패키지 설치 (3)",
+        "danger": false,
+        "note": "PyTorch(GPU 빌드)를 먼저 설치하세요: 이 패키지들이 torch를 쓰며, pip만 쓰면 CPU 전용 휠이 설치됩니다.",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade transformers accelerate safetensors"
+       }
+      ]
+     },
+     {
+      "id": "yolo",
+      "label": "YOLO (Ultralytics)",
+      "ready": false,
+      "have": 0,
+      "total": 4,
+      "missing": "ultralytics, torch, torchvision, opencv-python",
+      "remedies": [
+       {
+        "id": "torch",
+        "kind": "TORCH",
+        "label": "PyTorch 설치 (GPU 빌드)",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade \"torch>=1.8.0\" \"torchvision>=0.9.0\""
+       },
+       {
+        "id": "pip:profile:yolo",
+        "kind": "PIP",
+        "label": "누락 패키지 설치 (2)",
+        "danger": false,
+        "note": "PyTorch(GPU 빌드)를 먼저 설치하세요: 이 패키지들이 torch를 쓰며, pip만 쓰면 CPU 전용 휠이 설치됩니다.",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade ultralytics \"opencv-python>=4.7.0\""
+       }
+      ]
+     },
+     {
+      "id": "comfyui",
+      "label": "ComfyUI",
+      "ready": false,
+      "have": 0,
+      "total": 11,
+      "missing": "torch, torchvision, torchsde, numpy, einops, transformers, safetensors, aiohttp, av, kornia, spandrel",
+      "remedies": [
+       {
+        "id": "torch",
+        "kind": "TORCH",
+        "label": "PyTorch 설치 (GPU 빌드)",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch torchvision"
+       },
+       {
+        "id": "pip:profile:comfyui",
+        "kind": "PIP",
+        "label": "누락 패키지 설치 (9)",
+        "danger": false,
+        "note": "PyTorch(GPU 빌드)를 먼저 설치하세요: 이 패키지들이 torch를 쓰며, pip만 쓰면 CPU 전용 휠이 설치됩니다.",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torchsde \"numpy>=1.25.0\" einops \"transformers>=4.50.3\" \"safetensors>=0.4.2\" \"aiohttp>=3.11.8\" \"av>=17.1.0\" \"kornia>=0.7.1\" spandrel"
+       }
+      ]
+     },
+     {
+      "id": "whisper",
+      "label": "Whisper (음성 인식)",
+      "ready": false,
+      "have": 0,
+      "total": 4,
+      "missing": "openai-whisper, torch, numba, tiktoken, ffmpeg (command)",
+      "remedies": [
+       {
+        "id": "torch",
+        "kind": "TORCH",
+        "label": "PyTorch 설치 (GPU 빌드)",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade torch"
+       },
+       {
+        "id": "pip:profile:whisper",
+        "kind": "PIP",
+        "label": "누락 패키지 설치 (3)",
+        "danger": false,
+        "note": "PyTorch(GPU 빌드)를 먼저 설치하세요: 이 패키지들이 torch를 쓰며, pip만 쓰면 CPU 전용 휠이 설치됩니다.",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade openai-whisper numba tiktoken"
+       }
+      ]
+     },
+     {
+      "id": "llm",
+      "label": "로컬 LLM (llama.cpp)",
+      "ready": false,
+      "have": 0,
+      "total": 1,
+      "missing": "llama-cpp-python",
+      "remedies": [
+       {
+        "id": "pip:profile:llm:llama-cpp-python",
+        "kind": "PIP",
+        "label": "llama-cpp-python 설치",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade llama-cpp-python"
+       }
+      ]
+     },
+     {
+      "id": "vision",
+      "label": "OpenCV + MediaPipe",
+      "ready": false,
+      "have": 0,
+      "total": 3,
+      "missing": "opencv-python, mediapipe, numpy",
+      "remedies": [
+       {
+        "id": "pip:profile:vision",
+        "kind": "PIP",
+        "label": "누락 패키지 설치 (3)",
+        "danger": false,
+        "note": "",
+        "cmd": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe -m pip install --upgrade opencv-python mediapipe numpy"
+       }
+      ]
+     }
+    ],
+    "fixall": {
+     "available": true,
+     "steps": 2,
+     "needs_target": false
+    }
+   },
+   "tests": [
+    {
+     "id": "accelerator",
+     "label": "GPU / NPU 테스트",
+     "result": null
+    },
+    {
+     "id": "cpu",
+     "label": "CPU 연산 테스트",
+     "result": null
+    },
+    {
+     "id": "camera",
+     "label": "카메라 캡처 테스트",
+     "result": null
+    }
+   ],
+   "busy": false,
+   "job": null
+  }
+ },
+ "strings": {
+  "en": {
+   "app.title": "setup-ready",
+   "menu.file": "File",
+   "menu.view": "View",
+   "menu.theme": "Theme",
+   "theme.auto": "Auto (system)",
+   "theme.light": "Light",
+   "theme.dark": "Dark",
+   "menu.language": "Language",
+   "menu.help": "Help",
+   "action.rescan": "Re-scan",
+   "action.probe": "Probe devices",
+   "action.fixall": "Fix all safe",
+   "action.export": "Export JSON",
+   "action.problems": "Problems only",
+   "action.quit": "Quit",
+   "action.about": "About",
+   "action.packages": "Packages...",
+   "action.environments": "Environments...",
+   "env.target_tip": "Target environment for package / environment actions",
+   "profile.tip": "What to check: a well-known project, or your own project folder",
+   "profile.pytorch": "PyTorch",
+   "profile.huggingface": "Hugging Face",
+   "profile.yolo": "YOLO (Ultralytics)",
+   "profile.comfyui": "ComfyUI",
+   "profile.whisper": "Whisper (speech)",
+   "profile.llm": "Local LLM (llama.cpp)",
+   "profile.vision": "OpenCV + MediaPipe",
+   "profile.project": "My project folder",
+   "profile.project_pick": "Choose a project folder (requirements.txt or pyproject.toml)",
+   "profile.all": "All use cases",
+   "pkg.title": "Packages",
+   "pkg.target": "Install into",
+   "pkg.install_label": "Install a package",
+   "pkg.install_placeholder": "e.g. pandas, numpy==2.1, requests",
+   "pkg.install_btn": "Install",
+   "pkg.common": "Common packages",
+   "pkg.install_selected": "Install selected",
+   "pkg.installed": "Installed",
+   "pkg.refresh": "Refresh",
+   "pkg.uninstall": "Uninstall",
+   "pkg.upgrade": "Upgrade",
+   "pkg.invalid_spec": "Not a valid package spec.",
+   "pkg.confirm_uninstall": "Uninstall these packages?\n\n{names}",
+   "pkg.none_selected": "Nothing selected.",
+   "pkg.cat.data": "Data / science",
+   "pkg.cat.ml": "ML / deep learning",
+   "pkg.cat.vision": "Vision / media",
+   "pkg.cat.plot": "Plotting",
+   "pkg.cat.web": "Web / IO",
+   "pkg.cat.dev": "Dev / test",
+   "pkg.cat.notebook": "Notebook",
+   "pkg.browse": "Browse...",
+   "pkg.browse_python": "Select a Python interpreter",
+   "pkg.bad_python": "Not an executable Python interpreter.",
+   "pkg.search_label": "Search PyPI",
+   "pkg.search_placeholder": "exact package name (e.g. httpx)",
+   "pkg.search_btn": "Search",
+   "pkg.search_web": "Search on pypi.org",
+   "pkg.search_hit": "{name} {version} - {summary}",
+   "pkg.search_miss": "No exact match for '{q}'. Try the web search.",
+   "pkg.search_install": "Install {name}",
+   "pkg.filter_placeholder": "filter installed...",
+   "pkg.select_all": "Select all",
+   "pkg.outdated": "Show outdated",
+   "pkg.upgrade_outdated": "Upgrade all outdated",
+   "pkg.no_outdated": "Everything is up to date.",
+   "pkg.check": "Check conflicts",
+   "pkg.details": "Details",
+   "pkg.copy_cmd": "Copy last command",
+   "pkg.copied": "Command copied to clipboard.",
+   "pkg.cache_info": "Cache info",
+   "pkg.cache_purge": "Purge cache",
+   "pkg.confirm_purge": "Purge the download cache?",
+   "pkg.export_req": "Export requirements",
+   "pkg.install_req": "Install from requirements",
+   "pkg.save_req": "Save requirements.txt",
+   "pkg.open_req": "Open a requirements file",
+   "pkg.req_saved": "Wrote {path}",
+   "pkg.req_empty": "Nothing to export (no packages).",
+   "pkg.force_pip": "force pip",
+   "pkg.channels": "channels",
+   "pkg.dry_run": "preview (dry-run)",
+   "pkg.cancel": "Cancel",
+   "pkg.cancelled": "cancelled.",
+   "pkg.solving": "solving environment...",
+   "pkg.warn_base": "Refusing to modify a base/system environment (it can break conda itself). Create or pick an isolated environment.",
+   "pkg.warn_pip_in_conda": "Installing with pip into a conda environment can clobber conda-managed files and break the solver. Continue?",
+   "pkg.mixed_env": "(mixed env: some packages were installed with pip)",
+   "pkg.preview_plan": "Apply this plan?",
+   "pkg.preview_install": "install/upgrade: {items}",
+   "pkg.preview_remove": "remove/downgrade: {items}",
+   "pkg.op_failed": "operation failed.",
+   "pkg.conda_clean": "conda clean (cache)",
+   "pkg.not_on_conda": "not found on conda - install with pip? (may break the env)",
+   "pkg.envs": "Environments",
+   "pkg.create_venv": "Create venv",
+   "pkg.create_conda": "Create conda env",
+   "pkg.clone_env": "Clone",
+   "pkg.export_env": "Export",
+   "pkg.import_env": "Import",
+   "pkg.delete_env": "Delete",
+   "pkg.env_name": "Env name",
+   "pkg.py_version": "Python version",
+   "pkg.target_dir": "Target folder",
+   "pkg.base_python": "Base interpreter",
+   "pkg.source_env": "Source / target env",
+   "pkg.group_create": "Create environment",
+   "pkg.group_transfer": "Clone / Export / Import",
+   "pkg.group_delete": "Delete environment",
+   "pkg.from_history": "from history (conda specs only)",
+   "pkg.no_builds": "no build hashes (portable)",
+   "pkg.system_site": "system site-packages",
+   "pkg.upgrade_deps": "upgrade pip/setuptools",
+   "pkg.without_pip": "without pip",
+   "pkg.import_into_current": "install into the selected env (no new venv)",
+   "pkg.prune": "prune (remove extras)",
+   "pkg.prune_warn": "Prune removes every package not in the file. Continue?",
+   "pkg.from_history_warn": "from-history export omits pip-installed packages.",
+   "pkg.confirm_delete": "Permanently delete '{name}'? This cannot be undone.",
+   "pkg.type_to_confirm_hint": "Type the environment's name below to delete it.",
+   "pkg.col_name": "Package",
+   "pkg.col_version": "Version",
+   "pkg.col_latest": "Latest",
+   "pkg.detail_placeholder": "Select a package, then press Details.",
+   "pkg.log_placeholder": "pip / conda output appears here.",
+   "pkg.type_to_confirm": "Type the env name '{name}' to confirm deletion.",
+   "pkg.cannot_delete_base": "Refusing to delete a base/root environment.",
+   "pkg.cannot_delete_active": "Refusing to delete the currently selected environment.",
+   "pkg.cannot_delete_running": "Refusing to delete the running interpreter.",
+   "pkg.not_a_venv": "Not a deletable venv (or an unsafe path).",
+   "pkg.not_a_conda_env": "Not a conda environment.",
+   "pkg.dir_not_empty": "Target folder exists and is not empty.",
+   "pkg.dir_not_writable": "Target folder location is not writable.",
+   "pkg.need_target_dir": "Choose a target folder for the new environment.",
+   "pkg.env_exists": "An environment with that name already exists.",
+   "pkg.bad_env_name": "Invalid environment name.",
+   "pkg.bad_py_version": "Invalid Python version (use X.Y or X.Y.Z).",
+   "pkg.no_conda": "No conda found - use a venv instead.",
+   "pkg.no_python": "Base interpreter not found.",
+   "pkg.low_disk": "Low free disk space at the target. Continue anyway?",
+   "pkg.creating": "creating environment...",
+   "pkg.exporting": "exporting environment...",
+   "pkg.deleting": "deleting environment...",
+   "pkg.create_done": "environment ready.",
+   "pkg.delete_done": "environment deleted.",
+   "pkg.delete_failed": "delete failed: {detail}",
+   "pkg.validate_failed": "created env failed validation (broken/no pip).",
+   "pkg.offer_delete_partial": "Creation failed. Delete the partial environment now?",
+   "pkg.freeze_warn": "note: editable/VCS/local requirements may not reinstall.",
+   "pkg.same_as_base": "Target must differ from the base interpreter.",
+   "pkg.doctor_busy": "busy - wait for the current operation to finish.",
+   "pkg.no_target_frozen": "No usable Python interpreter for this action - select or create an environment first (the app itself is not a Python).",
+   "lang.en": "English",
+   "lang.ko": "한국어",
+   "verdict.ok": "All good",
+   "verdict.info": "All good (informational notes)",
+   "verdict.warn": "Usable, with warnings",
+   "verdict.fail": "Not ready - fix the failures",
+   "verdict.scan_failed": "Scan failed",
+   "summary": "{ok} pass, {warn} warn, {fail} fail, {info} info",
+   "status.target": "target: {exe}",
+   "status.scanning": "scanning...",
+   "status.lastscan": "last scan {t}",
+   "status.working": "working...",
+   "stat.pass": "Pass",
+   "stat.warn": "Warnings",
+   "stat.fail": "Failures",
+   "stat.info": "Info",
+   "stat.tip": "Show only these rows (click again to show all)",
+   "activity.title": "Output log",
+   "log.copy": "Copy",
+   "log.save": "Save",
+   "log.clear": "Clear",
+   "log.placeholder": "Install and fix output appears here.",
+   "empty.noproblems": "No problems - everything looks good.",
+   "verify.title": "Verify - run the real thing",
+   "verify.desc": "Runs a short real workload in the selected environment.",
+   "test.run": "Run",
+   "test.runall": "Run all",
+   "test.pending": "not run yet",
+   "test.running": "running...",
+   "test.gpu": "GPU load test",
+   "test.cpu": "CPU compute test",
+   "test.camera": "Camera capture test",
+   "test.accelerator": "GPU / NPU test",
+   "cat.system": "System",
+   "cat.dependencies": "Dependencies",
+   "cat.gpu/torch": "GPU / Torch",
+   "cat.devices": "Devices",
+   "cat.workspace": "Workspace",
+   "status.env": "env: {name}",
+   "env.current": "Current interpreter",
+   "check.python_version": "Python version",
+   "check.environment": "Active environment",
+   "check.stdout_encoding": "Console encoding",
+   "check.pip": "pip",
+   "check.target_python": "Target interpreter",
+   "check.python_pipeline": "Python dependency check",
+   "check.dep": "Package",
+   "check.tool": "Command-line tool",
+   "check.req": "Project requirement",
+   "check.requirements": "Requirements file",
+   "check.vram": "GPU memory",
+   "check.python_floor": "Python for this project",
+   "check.numpy_abi": "NumPy ABI compatibility",
+   "check.opencv_gui": "OpenCV GUI support",
+   "check.webcam": "Webcam",
+   "check.serial": "Serial device",
+   "check.serial_ports": "Serial ports",
+   "check.serial_probe": "Serial data",
+   "check.videowriter": "Video encoder",
+   "check.camera_privacy": "Camera privacy setting",
+   "check.out_writable": "Output folder access",
+   "check.disk_headroom": "Free disk space",
+   "check.gpu_driver": "GPU driver",
+   "check.torch_build": "PyTorch build",
+   "check.torch_reco": "PyTorch recommendation",
+   "check.accelerators": "ONNX accelerators",
+   "remedy.install_dist": "Install {dist}",
+   "remedy.install_python": "Install Python...",
+   "remedy.install_python_ver": "Install Python {ver}",
+   "python.pick_title": "Install Python",
+   "python.pick_label": "Choose a version to install:",
+   "remedy.note_shared_env": "installs into a shared environment - a dedicated env is safer",
+   "remedy.install_torch": "Install PyTorch (GPU build)",
+   "remedy.install_missing": "Install missing packages ({n})",
+   "remedy.note_torch_first": "Install PyTorch (GPU build) first: these packages depend on it, and pip alone picks the CPU-only wheel.",
+   "remedy.pick_env_first": "Pick a target Python environment first (top bar).",
+   "remedy.ensurepip": "Install pip",
+   "pkg.no_pip": "This environment has no pip. Install pip first.",
+   "web.pip_missing": "This environment has no pip. Installing a package adds it first.",
+   "remedy.install_onnxruntime": "Install ONNX Runtime (GPU/NPU)",
+   "remedy.open_camera_settings": "Open camera settings",
+   "remedy.get_driver": "Get the NVIDIA driver",
+   "remedy.copy_command": "Copy the command",
+   "remedy.fixall": "Install all missing deps",
+   "remedy.confirm": "Run this action?\n\n{detail}",
+   "remedy.nothing": "Nothing to install.",
+   "remedy.done": "done.",
+   "remedy.failed": "failed (rc={rc}).",
+   "remedy.copied": "copied to clipboard",
+   "remedy.note_manual": "Run this in a terminal (needs your package manager).",
+   "export.failed": "Export failed",
+   "export.done": "exported {path}",
+   "about.text": "setup-ready - system health check + remediation\n\nMade by Hoijun Kim\n© 2026 Hoijun Kim. All rights reserved.",
+   "app.credit": "© 2026 Hoijun Kim",
+   "detail.dep_ok": "{dist} {version}",
+   "detail.dep_ok_note": "{dist} {version} ({note})",
+   "detail.dep_note": "{note}",
+   "detail.dep_missing": "{dist} not installed",
+   "detail.dep_old": "{dist} {version} (needs >= {min})",
+   "detail.profile_ready": "ready ({n}/{n} packages)",
+   "detail.profile_missing": "{have}/{total} packages - missing: {missing}",
+   "detail.tool_ok": "{tool} found: {path}",
+   "detail.tool_missing": "{tool} not found on PATH",
+   "detail.python_floor": "this project needs Python >= {ver} (target is {cur})",
+   "detail.req_error": "{msg}",
+   "detail.req_summary": "{n} requirements from {src}",
+   "detail.req_summary_skipped": "{n} requirements from {src}; {skipped} not checked (editable / URL / path)",
+   "detail.req_mismatch": "{dist} {version} (needs {spec})",
+   "detail.vram_unknown": "GPU memory unknown (no NVIDIA GPU reported)",
+   "detail.vram_ok": "{gb} GB GPU memory",
+   "detail.vram_low": "{gb} GB GPU memory (this project wants >= {min} GB)",
+   "detail.python_version": "Python {ver}",
+   "detail.pip_ok": "pip {ver}",
+   "detail.pip_missing": "pip is not installed in this environment",
+   "hint.pip_missing": "packages cannot be installed until pip is added (python -m ensurepip --upgrade)",
+   "detail.environment": "{manager} [{kind}] '{name}' at {prefix}",
+   "detail.accel_missing": "onnxruntime not installed - install it to detect/test GPU/NPU accelerators",
+   "detail.accel_broken": "onnxruntime is installed but fails to import: {data}",
+   "detail.accel_unknown": "onnxruntime could not be probed (installed but the probe failed/timed out): {data}",
+   "detail.accel_ok": "ONNX Runtime accelerators: {accel}",
+   "detail.accel_cpu_only": "ONNX Runtime present but only the CPU provider (no GPU/NPU accelerator EP)",
+   "detail.stdout_encoding": "stdout encoding: {enc}",
+   "detail.stdout_encoding_legacy": "stdout encoding: {enc} (legacy codepage; output reconfigured to utf-8)",
+   "detail.abi_no_numpy": "numpy not importable - skipped",
+   "detail.abi_numpy1": "numpy {major}.x - no cross-package ABI risk",
+   "detail.abi_incompatible": "numpy {major}.x is incompatible with: {deps}",
+   "detail.abi_other_broken": "installed dep fails to import (not a numpy-ABI error): {deps}",
+   "detail.abi_clean": "numpy {major}.x - {deps} import cleanly",
+   "detail.abi_none": "numpy {major}.x - no ABI-linked dependency installed to check",
+   "detail.opencv_absent": "opencv not installed",
+   "detail.opencv_dual": "both opencv-python and opencv-python-headless installed",
+   "detail.opencv_headless": "active cv2 is a headless build (no imshow)",
+   "detail.opencv_gui_ok": "cv2 GUI build (imshow present)",
+   "detail.webcam_passive": "opencv available - pass --probe to open the camera",
+   "detail.webcam_probe_error": "probe error on camera {camera}: {err}",
+   "detail.webcam_result": "camera {camera}: {msg}",
+   "detail.serial_absent": "pyserial not installed - cannot enumerate ports",
+   "detail.serial_enum_error": "could not enumerate serial ports: {err}",
+   "detail.serial_candidates": "candidate ports: {ports}",
+   "detail.serial_none": "no serial ports found",
+   "detail.serial_no_port": "pass --port COMx to open-probe (never auto-picked; opening a port may reset a microcontroller board)",
+   "detail.serial_probe_error": "probe error on {port}: {err}",
+   "detail.serial_probe_result": "{port}: {msg}",
+   "detail.vw_probe_error": "mp4v probe error: {err}",
+   "detail.vw_ok": "mp4v encoder OK (temp write succeeded)",
+   "detail.vw_result": "{msg}",
+   "detail.cam_priv_error": "could not read camera privacy setting: {err}",
+   "detail.cam_priv_off": "Windows desktop-app camera access is OFF",
+   "detail.cam_priv_ok": "Windows camera access: {value}",
+   "detail.no_python_found": "no Python 3.10+ found on this machine",
+   "detail.out_writable": "writable: {path}",
+   "detail.out_creatable": "writable (created on first run): {path}",
+   "detail.out_not_writable": "cannot write to {path}: {err}",
+   "detail.disk_error": "could not read free disk: {err}",
+   "detail.disk_free": "{gb} GB free on {probe}",
+   "hint.torch_family": "install the GPU build: setup-ready --install --packages {dist}",
+   "hint.profile_setup": "setup-ready --profile {id} --fix",
+   "hint.python_floor": "create an environment with Python {ver} or newer",
+   "hint.req_whole_file": "the project sets its own package index, constraints or hashes - install it whole: {cmd}",
+   "hint.req_error": "choose a folder with requirements.txt or pyproject.toml",
+   "hint.vram_low": "use the project's low-VRAM mode, or a GPU with more memory",
+   "hint.install_python_then": "install Python (3.11+ recommended) then re-run, or pass a valid --python",
+   "hint.need_python": "Python >= {ver} is required",
+   "hint.shared_env": "a pip install here affects other projects; a dedicated venv or conda env is safer",
+   "hint.onnx_install": "pip install onnxruntime-directml (Windows) enables DirectML GPU/NPU",
+   "hint.onnx_reinstall": "reinstall onnxruntime (its native runtime may be missing), e.g. pip install --force-reinstall onnxruntime-directml",
+   "hint.onnx_accel": "install onnxruntime-directml / -openvino / -qnn for your accelerator",
+   "hint.numpy_pin": "pin numpy<2 (pip install 'numpy<2') or upgrade the offending package",
+   "hint.reinstall_verify": "reinstall the package or run --verify to see the full import error",
+   "hint.opencv_uninstall_headless": "pip uninstall opencv-python-headless (keep the GUI build for --live)",
+   "hint.opencv_install_gui": "pip install opencv-python (live view needs the GUI build)",
+   "hint.cam_black": "camera opened but frames are black - check Windows camera privacy or close the app using it",
+   "hint.cam_absent": "no camera at that index - try a different --camera N",
+   "hint.serial_busy": "{port} is held by another program - close it and retry",
+   "hint.serial_absent": "no such port {port}",
+   "hint.serial_silent": "{port} opens but sends no data - check the baud rate and that the device is powered",
+   "hint.vw_cannot_encode": "this opencv build cannot encode mp4v - a recorded video.mp4 would be empty; reinstall opencv-python (not headless)",
+   "hint.cam_settings": "Settings > Privacy & security > Camera > 'Let desktop apps access your camera' -> On",
+   "hint.choose_writable": "run from a project folder you can write to",
+   "hint.free_space": "free up space - a webcam session buffers frames in RAM then writes an mp4",
+   "hint.torch_reinstall": "reinstall torch: {cmd}  (or --install)",
+   "hint.driver_update_runtime": "update the GPU driver to match the wheel's CUDA runtime, check CUDA_VISIBLE_DEVICES, and run --verify (a reinstall will not fix a driver/runtime mismatch)",
+   "hint.driver_update_cuda": "update the NVIDIA driver to a newer CUDA, then --install",
+   "hint.driver_update_none": "update the NVIDIA driver (nvidia-smi reports no CUDA version), then re-run --install for a CUDA wheel",
+   "hint.torch_reinstall_cuda": "reinstall a CUDA wheel: {cmd}  (or --install)",
+   "hint.torch_install_reco": "install the recommended build: {cmd}  (or --install)",
+   "hint.abi_target_pin": "on the target: pin numpy<2 or upgrade the offending package",
+   "hint.abi_target_reinstall": "reinstall the package on the target",
+   "hint.no_target_python": "pass a valid --python PATH (Python 3.10+)",
+   "plan.expired": "This action is out of date. Re-scan and try again.",
+   "plan.pick_one": "Choose one of the options first.",
+   "fixall.note": "{n} step(s) run in order; the check runs again when they finish.",
+   "preset.setup": "Set up {name}",
+   "profile.project_missing": "That project folder no longer exists.",
+   "pkg.req_missing": "Requirements file not found.",
+   "envs.step_validate": "Check that the new environment works",
+   "envs.gone": "That environment is no longer in the list. Refresh and try again.",
+   "envs.file_missing": "File not found: {path}",
+   "envs.need_path": "Choose where to save the file.",
+   "web.nav.title": "Menu",
+   "web.nav.dashboard": "Overview",
+   "web.nav.activity": "Activity",
+   "web.palette": "Search commands",
+   "web.palette_search": "Type a command or page",
+   "web.palette_empty": "No matching command",
+   "web.kbd_move": "Move",
+   "web.kbd_run": "Run",
+   "web.kbd_close": "Close",
+   "web.go": "Go to",
+   "web.target": "Target environment",
+   "web.add_python": "Add an interpreter...",
+   "web.settings": "Settings",
+   "web.language": "Language",
+   "web.theme": "Theme",
+   "web.probe_tip": "Also open cameras and serial ports during the check",
+   "web.stop": "Stop",
+   "web.more": "More",
+   "web.more_fixes": "Other fixes",
+   "web.save": "Save",
+   "web.next": "Next",
+   "web.choose": "Choose one",
+   "web.run": "Run",
+   "web.run_anyway": "Run anyway",
+   "web.danger": "This changes your system. Read the commands above before running.",
+   "web.type_word": "Type '{word}' to confirm",
+   "web.plan_steps": "What will run ({n})",
+   "web.started": "Started: {title}",
+   "web.job_done": "{title}: done",
+   "web.job_failed": "{title}: failed",
+   "web.job_cancelled": "{title}: stopped",
+   "web.show_log": "Show log",
+   "web.job.running": "Running",
+   "web.job.done": "Done",
+   "web.job.failed": "Failed",
+   "web.job.cancelled": "Stopped",
+   "web.activity_empty": "Nothing has run yet.",
+   "web.sev.pass": "Pass",
+   "web.sev.warn": "Warning",
+   "web.sev.fail": "Failed",
+   "web.sev.info": "Info",
+   "web.count.pass": "{n} pass",
+   "web.count.warn": "{n} warnings",
+   "web.count.fail": "{n} failed",
+   "web.checked": "checked {t}",
+   "web.check": "What to check",
+   "web.choose_project": "Choose a project folder...",
+   "web.drop_hint": "Drop a project folder or requirements file to check it",
+   "web.fixall": "Fix everything",
+   "web.fixall_tip": "Installs every missing package into the target environment.",
+   "web.presets": "Use cases",
+   "web.presets_tip": "Popular ML projects and whether this environment can run them.",
+   "web.preset_ready": "Ready",
+   "web.preset_not_ready": "Not set up",
+   "web.preset_count": "{have} of {total} packages",
+   "web.preset_ready_n": "All {n} packages are installed.",
+   "web.preset_missing": "Missing: {list}",
+   "web.install_missing": "Install missing",
+   "web.check_only": "Check only this",
+   "web.checks": "Checks",
+   "web.needs_attention": "Needs attention ({n})",
+   "web.all_checks": "All ({n})",
+   "web.no_problems": "Nothing needs attention.",
+   "web.selftests": "Self-tests",
+   "web.selftests_tip": "Short real workloads that prove the hardware works.",
+   "web.no_match": "No package matches the filter.",
+   "web.no_packages": "No packages listed yet.",
+   "web.requires": "Requires",
+   "web.required_by": "Required by",
+   "web.conda_found": "{flavor} found",
+   "web.env_created": "'{name}' is ready.",
+   "web.use_env": "Use as target",
+   "web.env_target": "Target",
+   "web.env_running": "Running this app",
+   "web.env_kind": "Environment type",
+   "web.no_envs": "No environments found.",
+   "web.cannot_delete": "The target, base and running environments cannot be deleted.",
+   "web.default_dir": "Default: ~/.virtualenvs/<name>",
+   "web.import_file": "File to import",
+   "web.import_into": "Install into",
+   "web.import_new": "A new environment"
+  },
+  "ko": {
+   "app.title": "setup-ready",
+   "menu.file": "파일",
+   "menu.view": "보기",
+   "menu.theme": "테마",
+   "theme.auto": "자동 (시스템)",
+   "theme.light": "라이트",
+   "theme.dark": "다크",
+   "menu.language": "언어",
+   "menu.help": "도움말",
+   "action.rescan": "다시 검사",
+   "action.probe": "디바이스 열기",
+   "action.fixall": "안전 항목 일괄 설치",
+   "action.export": "JSON 내보내기",
+   "action.problems": "문제만 보기",
+   "action.quit": "종료",
+   "action.about": "정보",
+   "action.packages": "패키지...",
+   "action.environments": "환경 관리...",
+   "env.target_tip": "패키지 / 환경 작업 대상 환경",
+   "profile.tip": "검사 대상: 유명 프로젝트 프리셋 또는 내 프로젝트 폴더",
+   "profile.pytorch": "PyTorch",
+   "profile.huggingface": "Hugging Face",
+   "profile.yolo": "YOLO (Ultralytics)",
+   "profile.comfyui": "ComfyUI",
+   "profile.whisper": "Whisper (음성 인식)",
+   "profile.llm": "로컬 LLM (llama.cpp)",
+   "profile.vision": "OpenCV + MediaPipe",
+   "profile.project": "내 프로젝트 폴더",
+   "profile.project_pick": "프로젝트 폴더 선택 (requirements.txt 또는 pyproject.toml)",
+   "profile.all": "전체 용도",
+   "pkg.title": "패키지",
+   "pkg.target": "설치 대상",
+   "pkg.install_label": "패키지 설치",
+   "pkg.install_placeholder": "예: pandas, numpy==2.1, requests",
+   "pkg.install_btn": "설치",
+   "pkg.common": "인기 패키지",
+   "pkg.install_selected": "선택 설치",
+   "pkg.installed": "설치됨",
+   "pkg.refresh": "새로고침",
+   "pkg.uninstall": "제거",
+   "pkg.upgrade": "업그레이드",
+   "pkg.invalid_spec": "올바른 패키지 스펙이 아닙니다.",
+   "pkg.confirm_uninstall": "이 패키지를 제거할까요?\n\n{names}",
+   "pkg.none_selected": "선택된 항목이 없습니다.",
+   "pkg.cat.data": "데이터 / 과학",
+   "pkg.cat.ml": "머신러닝 / 딥러닝",
+   "pkg.cat.vision": "비전 / 미디어",
+   "pkg.cat.plot": "시각화",
+   "pkg.cat.web": "웹 / IO",
+   "pkg.cat.dev": "개발 / 테스트",
+   "pkg.cat.notebook": "노트북",
+   "pkg.browse": "찾아보기...",
+   "pkg.browse_python": "파이썬 인터프리터 선택",
+   "pkg.bad_python": "실행 가능한 파이썬 인터프리터가 아닙니다.",
+   "pkg.search_label": "PyPI 검색",
+   "pkg.search_placeholder": "정확한 패키지 이름 (예: httpx)",
+   "pkg.search_btn": "검색",
+   "pkg.search_web": "pypi.org에서 검색",
+   "pkg.search_hit": "{name} {version} - {summary}",
+   "pkg.search_miss": "'{q}' 정확히 일치 없음. 웹 검색을 이용하세요.",
+   "pkg.search_install": "{name} 설치",
+   "pkg.filter_placeholder": "설치됨 필터...",
+   "pkg.select_all": "전체 선택",
+   "pkg.outdated": "오래된 항목",
+   "pkg.upgrade_outdated": "오래된 항목 모두 업그레이드",
+   "pkg.no_outdated": "모두 최신입니다.",
+   "pkg.check": "충돌 검사",
+   "pkg.details": "상세",
+   "pkg.copy_cmd": "마지막 명령 복사",
+   "pkg.copied": "명령을 클립보드에 복사했습니다.",
+   "pkg.cache_info": "캐시 정보",
+   "pkg.cache_purge": "캐시 비우기",
+   "pkg.confirm_purge": "다운로드 캐시를 비울까요?",
+   "pkg.export_req": "requirements 내보내기",
+   "pkg.install_req": "requirements 설치",
+   "pkg.save_req": "requirements.txt 저장",
+   "pkg.open_req": "requirements 파일 열기",
+   "pkg.req_saved": "{path} 저장됨",
+   "pkg.req_empty": "내보낼 것이 없습니다 (패키지 없음).",
+   "pkg.force_pip": "pip 강제",
+   "pkg.channels": "채널",
+   "pkg.dry_run": "미리보기(dry-run)",
+   "pkg.cancel": "취소",
+   "pkg.cancelled": "취소됨.",
+   "pkg.solving": "환경 계산 중...",
+   "pkg.warn_base": "base/시스템 환경 변경 거부 (conda 자체가 깨질 수 있음). 격리된 환경을 만들거나 선택하세요.",
+   "pkg.warn_pip_in_conda": "conda 환경에 pip로 설치하면 conda 관리 파일이 덮이고 솔버가 깨질 수 있습니다. 계속할까요?",
+   "pkg.mixed_env": "(혼합 환경: 일부 패키지가 pip로 설치됨)",
+   "pkg.preview_plan": "이 계획을 적용할까요?",
+   "pkg.preview_install": "설치/업그레이드: {items}",
+   "pkg.preview_remove": "제거/다운그레이드: {items}",
+   "pkg.op_failed": "작업 실패.",
+   "pkg.conda_clean": "conda 캐시 정리",
+   "pkg.not_on_conda": "conda에 없음 - pip로 설치할까요? (환경이 깨질 수 있음)",
+   "pkg.envs": "환경 관리",
+   "pkg.create_venv": "venv 만들기",
+   "pkg.create_conda": "conda 환경 만들기",
+   "pkg.clone_env": "복제",
+   "pkg.export_env": "내보내기",
+   "pkg.import_env": "가져오기",
+   "pkg.delete_env": "삭제",
+   "pkg.env_name": "환경 이름",
+   "pkg.py_version": "파이썬 버전",
+   "pkg.target_dir": "대상 폴더",
+   "pkg.base_python": "기반 인터프리터",
+   "pkg.source_env": "원본 / 대상 환경",
+   "pkg.group_create": "환경 생성",
+   "pkg.group_transfer": "복제 / 내보내기 / 가져오기",
+   "pkg.group_delete": "환경 삭제",
+   "pkg.from_history": "히스토리에서 (conda 스펙만)",
+   "pkg.no_builds": "빌드 해시 없음(이식성)",
+   "pkg.system_site": "시스템 site-packages",
+   "pkg.upgrade_deps": "pip/setuptools 업그레이드",
+   "pkg.without_pip": "pip 없이",
+   "pkg.import_into_current": "선택한 환경에 설치(새 venv 없음)",
+   "pkg.prune": "prune(불필요 제거)",
+   "pkg.prune_warn": "prune는 파일에 없는 모든 패키지를 제거합니다. 계속할까요?",
+   "pkg.from_history_warn": "히스토리 내보내기는 pip 설치 패키지를 제외합니다.",
+   "pkg.confirm_delete": "'{name}' 환경을 영구 삭제할까요? 되돌릴 수 없습니다.",
+   "pkg.type_to_confirm_hint": "삭제하려면 아래에 환경 이름을 입력하세요.",
+   "pkg.col_name": "패키지",
+   "pkg.col_version": "버전",
+   "pkg.col_latest": "최신",
+   "pkg.detail_placeholder": "패키지를 선택한 뒤 상세를 누르세요.",
+   "pkg.log_placeholder": "pip / conda 출력이 여기 표시됩니다.",
+   "pkg.type_to_confirm": "삭제하려면 환경 이름 '{name}'을(를) 입력하세요.",
+   "pkg.cannot_delete_base": "base/root 환경은 삭제할 수 없습니다.",
+   "pkg.cannot_delete_active": "현재 선택된 환경은 삭제할 수 없습니다.",
+   "pkg.cannot_delete_running": "실행 중인 인터프리터는 삭제할 수 없습니다.",
+   "pkg.not_a_venv": "삭제 가능한 venv가 아닙니다(또는 안전하지 않은 경로).",
+   "pkg.not_a_conda_env": "conda 환경이 아닙니다.",
+   "pkg.dir_not_empty": "대상 폴더가 이미 있고 비어 있지 않습니다.",
+   "pkg.dir_not_writable": "대상 폴더 위치에 쓸 수 없습니다.",
+   "pkg.need_target_dir": "새 환경을 만들 대상 폴더를 선택하세요.",
+   "pkg.env_exists": "같은 이름의 환경이 이미 있습니다.",
+   "pkg.bad_env_name": "잘못된 환경 이름입니다.",
+   "pkg.bad_py_version": "잘못된 파이썬 버전입니다(X.Y 또는 X.Y.Z).",
+   "pkg.no_conda": "conda를 찾지 못했습니다 - venv를 사용하세요.",
+   "pkg.no_python": "기반 인터프리터를 찾을 수 없습니다.",
+   "pkg.low_disk": "대상 위치의 여유 디스크가 적습니다. 계속할까요?",
+   "pkg.creating": "환경 생성 중...",
+   "pkg.exporting": "환경 내보내는 중...",
+   "pkg.deleting": "환경 삭제 중...",
+   "pkg.create_done": "환경 준비 완료.",
+   "pkg.delete_done": "환경이 삭제되었습니다.",
+   "pkg.delete_failed": "삭제 실패: {detail}",
+   "pkg.validate_failed": "생성된 환경 검증 실패(손상 또는 pip 없음).",
+   "pkg.offer_delete_partial": "생성에 실패했습니다. 만들다 만 환경을 지금 삭제할까요?",
+   "pkg.freeze_warn": "참고: editable/VCS/로컬 요구사항은 재설치되지 않을 수 있습니다.",
+   "pkg.same_as_base": "대상은 기반 인터프리터와 달라야 합니다.",
+   "pkg.doctor_busy": "실행 중 - 현재 작업이 끝날 때까지 기다리세요.",
+   "pkg.no_target_frozen": "이 작업에 사용할 파이썬 인터프리터가 없습니다 - 먼저 환경을 선택하거나 만드세요 (앱 자체는 파이썬이 아닙니다).",
+   "lang.en": "English",
+   "lang.ko": "한국어",
+   "verdict.ok": "모두 정상",
+   "verdict.info": "정상 (안내 있음)",
+   "verdict.warn": "사용 가능, 경고 있음",
+   "verdict.fail": "준비 안됨 - 실패 항목 수정",
+   "verdict.scan_failed": "검사 실패",
+   "summary": "통과 {ok}, 경고 {warn}, 실패 {fail}, 안내 {info}",
+   "status.target": "대상: {exe}",
+   "status.scanning": "검사 중...",
+   "status.lastscan": "마지막 검사 {t}",
+   "status.working": "실행 중...",
+   "stat.pass": "통과",
+   "stat.warn": "경고",
+   "stat.fail": "실패",
+   "stat.info": "안내",
+   "stat.tip": "이 항목만 보기 (다시 누르면 전체 보기)",
+   "activity.title": "출력 로그",
+   "log.copy": "복사",
+   "log.save": "저장",
+   "log.clear": "지우기",
+   "log.placeholder": "설치 및 조치 출력이 여기 표시됩니다.",
+   "empty.noproblems": "문제 없음 - 모두 정상입니다.",
+   "verify.title": "검증 - 실제 실행",
+   "verify.desc": "선택한 환경에서 짧은 실제 작업을 실행합니다.",
+   "test.run": "실행",
+   "test.runall": "모두 실행",
+   "test.pending": "미실행",
+   "test.running": "실행 중...",
+   "test.gpu": "GPU 로드 테스트",
+   "test.cpu": "CPU 연산 테스트",
+   "test.camera": "카메라 캡처 테스트",
+   "test.accelerator": "GPU / NPU 테스트",
+   "cat.system": "시스템",
+   "cat.dependencies": "의존성",
+   "cat.gpu/torch": "GPU / Torch",
+   "cat.devices": "장치",
+   "cat.workspace": "작업 공간",
+   "status.env": "환경: {name}",
+   "env.current": "현재 인터프리터",
+   "check.python_version": "파이썬 버전",
+   "check.environment": "활성 환경",
+   "check.stdout_encoding": "콘솔 인코딩",
+   "check.pip": "pip",
+   "check.target_python": "대상 인터프리터",
+   "check.python_pipeline": "파이썬 의존성 검사",
+   "check.dep": "패키지",
+   "check.tool": "명령줄 도구",
+   "check.req": "프로젝트 요구사항",
+   "check.requirements": "요구사항 파일",
+   "check.vram": "GPU 메모리",
+   "check.python_floor": "이 프로젝트용 Python",
+   "check.numpy_abi": "NumPy ABI 호환성",
+   "check.opencv_gui": "OpenCV GUI 지원",
+   "check.webcam": "웹캠",
+   "check.serial": "시리얼 장치",
+   "check.serial_ports": "시리얼 포트",
+   "check.serial_probe": "시리얼 데이터",
+   "check.videowriter": "비디오 인코더",
+   "check.camera_privacy": "카메라 개인정보 설정",
+   "check.out_writable": "출력 폴더 쓰기 권한",
+   "check.disk_headroom": "디스크 여유 공간",
+   "check.gpu_driver": "GPU 드라이버",
+   "check.torch_build": "PyTorch 빌드",
+   "check.torch_reco": "PyTorch 권장 설치",
+   "check.accelerators": "ONNX 가속기",
+   "remedy.install_dist": "{dist} 설치",
+   "remedy.install_python": "Python 설치...",
+   "remedy.install_python_ver": "Python {ver} 설치",
+   "python.pick_title": "Python 설치",
+   "python.pick_label": "설치할 버전을 선택하세요:",
+   "remedy.note_shared_env": "공유 환경에 설치됩니다 - 전용 환경이 더 안전합니다",
+   "remedy.install_torch": "PyTorch 설치 (GPU 빌드)",
+   "remedy.install_missing": "누락 패키지 설치 ({n})",
+   "remedy.note_torch_first": "PyTorch(GPU 빌드)를 먼저 설치하세요: 이 패키지들이 torch를 쓰며, pip만 쓰면 CPU 전용 휠이 설치됩니다.",
+   "remedy.pick_env_first": "먼저 상단에서 대상 Python 환경을 선택하세요.",
+   "remedy.ensurepip": "pip 설치",
+   "pkg.no_pip": "이 환경에는 pip가 없습니다. pip를 먼저 설치하세요.",
+   "web.pip_missing": "이 환경에는 pip가 없습니다. 패키지를 설치하면 pip부터 자동으로 설치합니다.",
+   "remedy.install_onnxruntime": "ONNX Runtime 설치 (GPU/NPU)",
+   "remedy.open_camera_settings": "카메라 설정 열기",
+   "remedy.get_driver": "NVIDIA 드라이버 받기",
+   "remedy.copy_command": "명령 복사",
+   "remedy.fixall": "누락 deps 모두 설치",
+   "remedy.confirm": "이 작업을 실행할까요?\n\n{detail}",
+   "remedy.nothing": "설치할 항목이 없습니다.",
+   "remedy.done": "완료.",
+   "remedy.failed": "실패 (rc={rc}).",
+   "remedy.copied": "클립보드에 복사됨",
+   "remedy.note_manual": "터미널에서 실행하세요 (패키지 관리자 필요).",
+   "export.failed": "내보내기 실패",
+   "export.done": "내보냄: {path}",
+   "about.text": "setup-ready - 시스템 상태 점검 + 조치\n\n제작: Hoijun Kim\n© 2026 Hoijun Kim. All rights reserved.",
+   "app.credit": "© 2026 Hoijun Kim",
+   "detail.dep_ok": "{dist} {version}",
+   "detail.dep_ok_note": "{dist} {version} ({note})",
+   "detail.dep_note": "{note}",
+   "detail.dep_missing": "{dist} 미설치",
+   "detail.dep_old": "{dist} {version} ({min} 이상 필요)",
+   "detail.profile_ready": "준비됨 (패키지 {n}/{n})",
+   "detail.profile_missing": "패키지 {have}/{total} - 누락: {missing}",
+   "detail.tool_ok": "{tool} 있음: {path}",
+   "detail.tool_missing": "PATH에서 {tool}을(를) 찾지 못함",
+   "detail.python_floor": "이 프로젝트는 Python {ver} 이상 필요 (대상 {cur})",
+   "detail.req_error": "{msg}",
+   "detail.req_summary": "{src}의 요구사항 {n}개",
+   "detail.req_summary_skipped": "{src}의 요구사항 {n}개; {skipped}개는 검사 안 함 (editable / URL / 경로)",
+   "detail.req_mismatch": "{dist} {version} ({spec} 필요)",
+   "detail.vram_unknown": "GPU 메모리 알 수 없음 (NVIDIA GPU 없음)",
+   "detail.vram_ok": "GPU 메모리 {gb} GB",
+   "detail.vram_low": "GPU 메모리 {gb} GB (이 프로젝트는 {min} GB 이상 권장)",
+   "detail.python_version": "Python {ver}",
+   "detail.pip_ok": "pip {ver}",
+   "detail.pip_missing": "이 환경에는 pip가 없습니다",
+   "hint.pip_missing": "pip를 먼저 설치해야 패키지를 설치할 수 있습니다 (python -m ensurepip --upgrade)",
+   "detail.environment": "{manager} [{kind}] '{name}' 위치 {prefix}",
+   "detail.accel_missing": "onnxruntime 미설치 - GPU/NPU 가속기 감지/테스트하려면 설치하세요",
+   "detail.accel_broken": "onnxruntime 설치됨, 하지만 import 실패: {data}",
+   "detail.accel_unknown": "onnxruntime 검사 불가 (설치됨, 하지만 검사 실패/시간초과): {data}",
+   "detail.accel_ok": "ONNX Runtime 가속기: {accel}",
+   "detail.accel_cpu_only": "ONNX Runtime 있음, 하지만 CPU 공급자만 (GPU/NPU 가속 EP 없음)",
+   "detail.stdout_encoding": "stdout 인코딩: {enc}",
+   "detail.stdout_encoding_legacy": "stdout 인코딩: {enc} (레거시 코드페이지; 출력을 utf-8로 재설정함)",
+   "detail.abi_no_numpy": "numpy import 불가 - 건너뜀",
+   "detail.abi_numpy1": "numpy {major}.x - 교차 패키지 ABI 위험 없음",
+   "detail.abi_incompatible": "numpy {major}.x이(가) 다음과 비호환: {deps}",
+   "detail.abi_other_broken": "설치된 의존성 import 실패 (numpy-ABI 오류 아님): {deps}",
+   "detail.abi_clean": "numpy {major}.x - {deps} 정상 import",
+   "detail.abi_none": "numpy {major}.x - 검사할 ABI 연관 의존성 없음",
+   "detail.opencv_absent": "opencv 미설치",
+   "detail.opencv_dual": "opencv-python과 opencv-python-headless 둘 다 설치됨",
+   "detail.opencv_headless": "활성 cv2가 headless 빌드 (imshow 없음)",
+   "detail.opencv_gui_ok": "cv2 GUI 빌드 (imshow 있음)",
+   "detail.webcam_passive": "opencv 사용 가능 - --probe로 카메라 열기",
+   "detail.webcam_probe_error": "카메라 {camera} 검사 오류: {err}",
+   "detail.webcam_result": "카메라 {camera}: {msg}",
+   "detail.serial_absent": "pyserial 미설치 - 포트를 열거할 수 없음",
+   "detail.serial_enum_error": "직렬 포트 열거 실패: {err}",
+   "detail.serial_candidates": "후보 포트: {ports}",
+   "detail.serial_none": "직렬 포트 없음",
+   "detail.serial_no_port": "--port COMx로 열기 검사 (자동 선택 안 함; 포트를 열면 마이크로컨트롤러 보드가 리셋될 수 있음)",
+   "detail.serial_probe_error": "{port} 검사 오류: {err}",
+   "detail.serial_probe_result": "{port}: {msg}",
+   "detail.vw_probe_error": "mp4v 검사 오류: {err}",
+   "detail.vw_ok": "mp4v 인코더 정상 (임시 쓰기 성공)",
+   "detail.vw_result": "{msg}",
+   "detail.cam_priv_error": "카메라 개인정보 설정을 읽지 못함: {err}",
+   "detail.cam_priv_off": "Windows 데스크톱 앱 카메라 접근이 꺼져 있음",
+   "detail.cam_priv_ok": "Windows 카메라 접근: {value}",
+   "detail.no_python_found": "이 컴퓨터에서 Python 3.10 이상을 찾지 못함",
+   "detail.out_writable": "쓰기 가능: {path}",
+   "detail.out_creatable": "쓰기 가능 (첫 실행 때 생성): {path}",
+   "detail.out_not_writable": "{path}에 쓸 수 없음: {err}",
+   "detail.disk_error": "여유 디스크를 읽지 못함: {err}",
+   "detail.disk_free": "{probe}에 {gb} GB 여유",
+   "hint.torch_family": "GPU 빌드로 설치: setup-ready --install --packages {dist}",
+   "hint.profile_setup": "setup-ready --profile {id} --fix",
+   "hint.python_floor": "Python {ver} 이상으로 환경을 만드세요",
+   "hint.req_whole_file": "이 프로젝트는 자체 패키지 인덱스, 제약 또는 해시를 지정합니다 - 전체로 설치하세요: {cmd}",
+   "hint.req_error": "requirements.txt 또는 pyproject.toml이 있는 폴더를 선택하세요",
+   "hint.vram_low": "프로젝트의 저VRAM 모드를 쓰거나 메모리가 더 큰 GPU를 쓰세요",
+   "hint.install_python_then": "Python(3.11 이상 권장)을 설치 후 다시 실행하거나 유효한 --python 을 지정하세요",
+   "hint.need_python": "Python {ver} 이상이 필요합니다",
+   "hint.shared_env": "여기서 pip 설치하면 다른 프로젝트에 영향을 줍니다; 전용 venv나 conda 환경이 더 안전합니다",
+   "hint.onnx_install": "pip install onnxruntime-directml (Windows) 로 DirectML GPU/NPU 활성화",
+   "hint.onnx_reinstall": "onnxruntime을 재설치하세요 (네이티브 런타임이 없을 수 있음), 예: pip install --force-reinstall onnxruntime-directml",
+   "hint.onnx_accel": "가속기에 맞는 onnxruntime-directml / -openvino / -qnn 을 설치하세요",
+   "hint.numpy_pin": "numpy<2 로 고정 (pip install 'numpy<2') 하거나 문제되는 패키지를 업그레이드하세요",
+   "hint.reinstall_verify": "패키지를 재설치하거나 --verify 로 전체 import 오류를 확인하세요",
+   "hint.opencv_uninstall_headless": "pip uninstall opencv-python-headless (--live 용 GUI 빌드는 유지)",
+   "hint.opencv_install_gui": "pip install opencv-python (라이브 뷰는 GUI 빌드 필요)",
+   "hint.cam_black": "카메라는 열렸지만 프레임이 검음 - Windows 카메라 개인정보를 확인하거나 사용 중인 앱을 닫으세요",
+   "hint.cam_absent": "해당 인덱스에 카메라 없음 - 다른 --camera N 을 시도하세요",
+   "hint.serial_busy": "{port} 이(가) 다른 프로그램에 점유됨 - 닫고 다시 시도하세요",
+   "hint.serial_absent": "그런 포트 없음: {port}",
+   "hint.serial_silent": "{port} 은(는) 열리지만 데이터가 없음 - 보드레이트와 장치 전원을 확인하세요",
+   "hint.vw_cannot_encode": "이 opencv 빌드는 mp4v 인코딩 불가 - 녹화된 video.mp4 가 비게 됩니다; opencv-python 재설치 (headless 아님)",
+   "hint.cam_settings": "설정 > 개인정보 및 보안 > 카메라 > '데스크톱 앱이 카메라에 접근하도록 허용' -> 켬",
+   "hint.choose_writable": "쓰기 권한이 있는 프로젝트 폴더에서 실행하세요",
+   "hint.free_space": "공간을 확보하세요 - 웹캠 세션은 프레임을 RAM에 버퍼링한 뒤 mp4 로 씁니다",
+   "hint.torch_reinstall": "torch 재설치: {cmd}  (또는 --install)",
+   "hint.driver_update_runtime": "wheel의 CUDA 런타임에 맞게 GPU 드라이버를 업데이트하고, CUDA_VISIBLE_DEVICES 를 확인한 뒤 --verify 를 실행하세요 (재설치로는 드라이버/런타임 불일치가 해결되지 않음)",
+   "hint.driver_update_cuda": "NVIDIA 드라이버를 더 새로운 CUDA 로 업데이트한 뒤 --install",
+   "hint.driver_update_none": "NVIDIA 드라이버를 업데이트하고 (nvidia-smi 가 CUDA 버전 없음 보고), CUDA wheel 을 위해 --install 을 다시 실행하세요",
+   "hint.torch_reinstall_cuda": "CUDA wheel 재설치: {cmd}  (또는 --install)",
+   "hint.torch_install_reco": "권장 빌드 설치: {cmd}  (또는 --install)",
+   "hint.abi_target_pin": "대상에서: numpy<2 로 고정하거나 문제되는 패키지를 업그레이드하세요",
+   "hint.abi_target_reinstall": "대상 인터프리터에서 패키지를 재설치하세요",
+   "hint.no_target_python": "유효한 --python 경로를 지정하세요 (Python 3.10+)",
+   "plan.expired": "이 작업은 더 이상 유효하지 않습니다. 다시 검사한 뒤 시도하세요.",
+   "plan.pick_one": "먼저 항목 하나를 선택하세요.",
+   "fixall.note": "{n}단계를 순서대로 실행하고, 끝나면 다시 검사합니다.",
+   "preset.setup": "{name} 준비하기",
+   "profile.project_missing": "프로젝트 폴더를 찾을 수 없습니다.",
+   "pkg.req_missing": "requirements 파일을 찾을 수 없습니다.",
+   "envs.step_validate": "새 환경이 제대로 동작하는지 확인",
+   "envs.gone": "이 환경이 목록에 없습니다. 새로 고친 뒤 다시 시도하세요.",
+   "envs.file_missing": "파일을 찾을 수 없습니다: {path}",
+   "envs.need_path": "파일을 저장할 위치를 선택하세요.",
+   "web.nav.title": "메뉴",
+   "web.nav.dashboard": "개요",
+   "web.nav.activity": "작업 기록",
+   "web.palette": "명령 검색",
+   "web.palette_search": "명령이나 화면 이름 입력",
+   "web.palette_empty": "일치하는 명령이 없습니다",
+   "web.kbd_move": "이동",
+   "web.kbd_run": "실행",
+   "web.kbd_close": "닫기",
+   "web.go": "이동",
+   "web.target": "대상 환경",
+   "web.add_python": "인터프리터 추가...",
+   "web.settings": "설정",
+   "web.language": "언어",
+   "web.theme": "테마",
+   "web.probe_tip": "검사할 때 카메라와 시리얼 포트도 열어 봅니다",
+   "web.stop": "중지",
+   "web.more": "더 보기",
+   "web.more_fixes": "다른 해결 방법",
+   "web.save": "저장",
+   "web.next": "다음",
+   "web.choose": "하나를 선택하세요",
+   "web.run": "실행",
+   "web.run_anyway": "그래도 실행",
+   "web.danger": "시스템을 바꾸는 작업입니다. 실행하기 전에 위 명령을 확인하세요.",
+   "web.type_word": "확인하려면 '{word}'을(를) 입력하세요",
+   "web.plan_steps": "실행할 작업 ({n})",
+   "web.started": "시작함: {title}",
+   "web.job_done": "{title}: 완료",
+   "web.job_failed": "{title}: 실패",
+   "web.job_cancelled": "{title}: 중지됨",
+   "web.show_log": "로그 보기",
+   "web.job.running": "실행 중",
+   "web.job.done": "완료",
+   "web.job.failed": "실패",
+   "web.job.cancelled": "중지됨",
+   "web.activity_empty": "아직 실행한 작업이 없습니다.",
+   "web.sev.pass": "통과",
+   "web.sev.warn": "경고",
+   "web.sev.fail": "실패",
+   "web.sev.info": "안내",
+   "web.count.pass": "통과 {n}",
+   "web.count.warn": "경고 {n}",
+   "web.count.fail": "실패 {n}",
+   "web.checked": "{t} 검사함",
+   "web.check": "검사 대상",
+   "web.choose_project": "프로젝트 폴더 선택...",
+   "web.drop_hint": "프로젝트 폴더나 requirements 파일을 놓으면 바로 검사합니다",
+   "web.fixall": "한 번에 해결",
+   "web.fixall_tip": "누락된 패키지를 대상 환경에 한 번에 설치합니다.",
+   "web.presets": "용도별 준비 상태",
+   "web.presets_tip": "많이 쓰는 ML 프로젝트를 이 환경에서 바로 돌릴 수 있는지 보여 줍니다.",
+   "web.preset_ready": "준비됨",
+   "web.preset_not_ready": "준비 안 됨",
+   "web.preset_count": "패키지 {total}개 중 {have}개",
+   "web.preset_ready_n": "패키지 {n}개가 모두 설치되어 있습니다.",
+   "web.preset_missing": "누락: {list}",
+   "web.install_missing": "누락 설치",
+   "web.check_only": "이것만 검사",
+   "web.checks": "점검 항목",
+   "web.needs_attention": "확인 필요 ({n})",
+   "web.all_checks": "전체 ({n})",
+   "web.no_problems": "확인이 필요한 항목이 없습니다.",
+   "web.selftests": "자가 테스트",
+   "web.selftests_tip": "짧은 실제 작업으로 하드웨어가 동작하는지 확인합니다.",
+   "web.no_match": "필터와 일치하는 패키지가 없습니다.",
+   "web.no_packages": "아직 표시할 패키지가 없습니다.",
+   "web.requires": "의존",
+   "web.required_by": "사용처",
+   "web.conda_found": "{flavor} 사용 가능",
+   "web.env_created": "'{name}' 환경이 준비되었습니다.",
+   "web.use_env": "대상으로 사용",
+   "web.env_target": "대상",
+   "web.env_running": "앱 실행 중",
+   "web.env_kind": "환경 종류",
+   "web.no_envs": "찾은 환경이 없습니다.",
+   "web.cannot_delete": "대상, base, 실행 중인 환경은 삭제할 수 없습니다.",
+   "web.default_dir": "기본값: ~/.virtualenvs/<이름>",
+   "web.import_file": "가져올 파일",
+   "web.import_into": "설치 위치",
+   "web.import_new": "새 환경"
+  }
+ },
+ "packages": {
+  "en": {
+   "target": {
+    "python": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe",
+    "label": "current",
+    "kind": "venv",
+    "backend": "pip",
+    "is_shared": false,
+    "conda": null
+   },
+   "rows": [
+    {
+     "name": "bottle",
+     "version": "0.13.5",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "cffi",
+     "version": "2.1.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "clr_loader",
+     "version": "0.3.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "colorama",
+     "version": "0.4.6",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "iniconfig",
+     "version": "2.3.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "packaging",
+     "version": "26.4",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "pluggy",
+     "version": "1.7.0",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "proxy_tools",
+     "version": "0.1.0",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "pycparser",
+     "version": "3.12",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "Pygments",
+     "version": "2.21.0",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "PySide6",
+     "version": "6.12.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "PySide6_Addons",
+     "version": "6.12.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "PySide6_Essentials",
+     "version": "6.12.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "PySide6_Pdf",
+     "version": "6.12.1.140",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "PySide6_WebEngine",
+     "version": "6.12.1.140",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "pytest",
+     "version": "9.2.0",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "pythonnet",
+     "version": "3.2.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "pywebview",
+     "version": "6.2.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "setup-ready",
+     "version": "0.1.0",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "shiboken6",
+     "version": "6.12.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "typing_extensions",
+     "version": "4.16.0",
+     "latest": "",
+     "outdated": false
+    }
+   ],
+   "curated": [
+    {
+     "key": "pkg.cat.data",
+     "title": "Data / science",
+     "items": [
+      {
+       "name": "numpy",
+       "desc": "numerical arrays",
+       "installed": ""
+      },
+      {
+       "name": "scipy",
+       "desc": "scientific computing",
+       "installed": ""
+      },
+      {
+       "name": "pandas",
+       "desc": "data frames",
+       "installed": ""
+      },
+      {
+       "name": "polars",
+       "desc": "fast data frames",
+       "installed": ""
+      }
+     ]
+    },
+    {
+     "key": "pkg.cat.ml",
+     "title": "ML / deep learning",
+     "items": [
+      {
+       "name": "scikit-learn",
+       "desc": "classic ML",
+       "installed": ""
+      },
+      {
+       "name": "torch",
+       "desc": "PyTorch (deep learning)",
+       "installed": ""
+      },
+      {
+       "name": "onnxruntime",
+       "desc": "ONNX inference (CPU)",
+       "installed": ""
+      },
+      {
+       "name": "onnx",
+       "desc": "ONNX model format",
+       "installed": ""
+      },
+      {
+       "name": "transformers",
+       "desc": "pretrained models",
+       "installed": ""
+      },
+      {
+       "name": "xgboost",
+       "desc": "gradient boosting",
+       "installed": ""
+      }
+     ]
+    },
+    {
+     "key": "pkg.cat.vision",
+     "title": "Vision / media",
+     "items": [
+      {
+       "name": "opencv-python",
+       "desc": "computer vision",
+       "installed": ""
+      },
+      {
+       "name": "mediapipe",
+       "desc": "pose / hand tracking",
+       "installed": ""
+      },
+      {
+       "name": "pillow",
+       "desc": "image I/O",
+       "installed": ""
+      },
+      {
+       "name": "albumentations",
+       "desc": "image augmentation",
+       "installed": ""
+      },
+      {
+       "name": "imageio",
+       "desc": "image / video I/O",
+       "installed": ""
+      }
+     ]
+    },
+    {
+     "key": "pkg.cat.plot",
+     "title": "Plotting",
+     "items": [
+      {
+       "name": "matplotlib",
+       "desc": "plotting",
+       "installed": ""
+      },
+      {
+       "name": "seaborn",
+       "desc": "statistical plots",
+       "installed": ""
+      },
+      {
+       "name": "plotly",
+       "desc": "interactive plots",
+       "installed": ""
+      }
+     ]
+    },
+    {
+     "key": "pkg.cat.web",
+     "title": "Web / IO",
+     "items": [
+      {
+       "name": "requests",
+       "desc": "HTTP client",
+       "installed": ""
+      },
+      {
+       "name": "httpx",
+       "desc": "async HTTP client",
+       "installed": ""
+      },
+      {
+       "name": "fastapi",
+       "desc": "web API framework",
+       "installed": ""
+      },
+      {
+       "name": "uvicorn",
+       "desc": "ASGI server",
+       "installed": ""
+      },
+      {
+       "name": "flask",
+       "desc": "web microframework",
+       "installed": ""
+      }
+     ]
+    },
+    {
+     "key": "pkg.cat.dev",
+     "title": "Dev / test",
+     "items": [
+      {
+       "name": "pytest",
+       "desc": "testing",
+       "installed": "9.2.0"
+      },
+      {
+       "name": "ruff",
+       "desc": "fast linter",
+       "installed": ""
+      },
+      {
+       "name": "black",
+       "desc": "code formatter",
+       "installed": ""
+      },
+      {
+       "name": "mypy",
+       "desc": "static type checker",
+       "installed": ""
+      },
+      {
+       "name": "rich",
+       "desc": "pretty terminal output",
+       "installed": ""
+      },
+      {
+       "name": "tqdm",
+       "desc": "progress bars",
+       "installed": ""
+      }
+     ]
+    },
+    {
+     "key": "pkg.cat.notebook",
+     "title": "Notebook",
+     "items": [
+      {
+       "name": "jupyter",
+       "desc": "notebooks",
+       "installed": ""
+      },
+      {
+       "name": "ipykernel",
+       "desc": "Jupyter kernel",
+       "installed": ""
+      },
+      {
+       "name": "notebook",
+       "desc": "classic notebook UI",
+       "installed": ""
+      }
+     ]
+    }
+   ],
+   "search": {
+    "query": "",
+    "status": "idle",
+    "hit": null,
+    "source": "pypi"
+   },
+   "details": null,
+   "options": {
+    "channels": "conda-forge",
+    "force_pip": false,
+    "dry_run": true
+   },
+   "loading": false,
+   "mixed_env": false,
+   "pip_missing": true,
+   "message": ""
+  },
+  "ko": {
+   "target": {
+    "python": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe",
+    "label": "current",
+    "kind": "venv",
+    "backend": "pip",
+    "is_shared": false,
+    "conda": null
+   },
+   "rows": [
+    {
+     "name": "bottle",
+     "version": "0.13.5",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "cffi",
+     "version": "2.1.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "clr_loader",
+     "version": "0.3.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "colorama",
+     "version": "0.4.6",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "iniconfig",
+     "version": "2.3.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "packaging",
+     "version": "26.4",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "pluggy",
+     "version": "1.7.0",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "proxy_tools",
+     "version": "0.1.0",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "pycparser",
+     "version": "3.12",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "Pygments",
+     "version": "2.21.0",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "PySide6",
+     "version": "6.12.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "PySide6_Addons",
+     "version": "6.12.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "PySide6_Essentials",
+     "version": "6.12.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "PySide6_Pdf",
+     "version": "6.12.1.140",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "PySide6_WebEngine",
+     "version": "6.12.1.140",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "pytest",
+     "version": "9.2.0",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "pythonnet",
+     "version": "3.2.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "pywebview",
+     "version": "6.2.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "setup-ready",
+     "version": "0.1.0",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "shiboken6",
+     "version": "6.12.1",
+     "latest": "",
+     "outdated": false
+    },
+    {
+     "name": "typing_extensions",
+     "version": "4.16.0",
+     "latest": "",
+     "outdated": false
+    }
+   ],
+   "curated": [
+    {
+     "key": "pkg.cat.data",
+     "title": "데이터 / 과학",
+     "items": [
+      {
+       "name": "numpy",
+       "desc": "numerical arrays",
+       "installed": ""
+      },
+      {
+       "name": "scipy",
+       "desc": "scientific computing",
+       "installed": ""
+      },
+      {
+       "name": "pandas",
+       "desc": "data frames",
+       "installed": ""
+      },
+      {
+       "name": "polars",
+       "desc": "fast data frames",
+       "installed": ""
+      }
+     ]
+    },
+    {
+     "key": "pkg.cat.ml",
+     "title": "머신러닝 / 딥러닝",
+     "items": [
+      {
+       "name": "scikit-learn",
+       "desc": "classic ML",
+       "installed": ""
+      },
+      {
+       "name": "torch",
+       "desc": "PyTorch (deep learning)",
+       "installed": ""
+      },
+      {
+       "name": "onnxruntime",
+       "desc": "ONNX inference (CPU)",
+       "installed": ""
+      },
+      {
+       "name": "onnx",
+       "desc": "ONNX model format",
+       "installed": ""
+      },
+      {
+       "name": "transformers",
+       "desc": "pretrained models",
+       "installed": ""
+      },
+      {
+       "name": "xgboost",
+       "desc": "gradient boosting",
+       "installed": ""
+      }
+     ]
+    },
+    {
+     "key": "pkg.cat.vision",
+     "title": "비전 / 미디어",
+     "items": [
+      {
+       "name": "opencv-python",
+       "desc": "computer vision",
+       "installed": ""
+      },
+      {
+       "name": "mediapipe",
+       "desc": "pose / hand tracking",
+       "installed": ""
+      },
+      {
+       "name": "pillow",
+       "desc": "image I/O",
+       "installed": ""
+      },
+      {
+       "name": "albumentations",
+       "desc": "image augmentation",
+       "installed": ""
+      },
+      {
+       "name": "imageio",
+       "desc": "image / video I/O",
+       "installed": ""
+      }
+     ]
+    },
+    {
+     "key": "pkg.cat.plot",
+     "title": "시각화",
+     "items": [
+      {
+       "name": "matplotlib",
+       "desc": "plotting",
+       "installed": ""
+      },
+      {
+       "name": "seaborn",
+       "desc": "statistical plots",
+       "installed": ""
+      },
+      {
+       "name": "plotly",
+       "desc": "interactive plots",
+       "installed": ""
+      }
+     ]
+    },
+    {
+     "key": "pkg.cat.web",
+     "title": "웹 / IO",
+     "items": [
+      {
+       "name": "requests",
+       "desc": "HTTP client",
+       "installed": ""
+      },
+      {
+       "name": "httpx",
+       "desc": "async HTTP client",
+       "installed": ""
+      },
+      {
+       "name": "fastapi",
+       "desc": "web API framework",
+       "installed": ""
+      },
+      {
+       "name": "uvicorn",
+       "desc": "ASGI server",
+       "installed": ""
+      },
+      {
+       "name": "flask",
+       "desc": "web microframework",
+       "installed": ""
+      }
+     ]
+    },
+    {
+     "key": "pkg.cat.dev",
+     "title": "개발 / 테스트",
+     "items": [
+      {
+       "name": "pytest",
+       "desc": "testing",
+       "installed": "9.2.0"
+      },
+      {
+       "name": "ruff",
+       "desc": "fast linter",
+       "installed": ""
+      },
+      {
+       "name": "black",
+       "desc": "code formatter",
+       "installed": ""
+      },
+      {
+       "name": "mypy",
+       "desc": "static type checker",
+       "installed": ""
+      },
+      {
+       "name": "rich",
+       "desc": "pretty terminal output",
+       "installed": ""
+      },
+      {
+       "name": "tqdm",
+       "desc": "progress bars",
+       "installed": ""
+      }
+     ]
+    },
+    {
+     "key": "pkg.cat.notebook",
+     "title": "노트북",
+     "items": [
+      {
+       "name": "jupyter",
+       "desc": "notebooks",
+       "installed": ""
+      },
+      {
+       "name": "ipykernel",
+       "desc": "Jupyter kernel",
+       "installed": ""
+      },
+      {
+       "name": "notebook",
+       "desc": "classic notebook UI",
+       "installed": ""
+      }
+     ]
+    }
+   ],
+   "search": {
+    "query": "",
+    "status": "idle",
+    "hit": null,
+    "source": "pypi"
+   },
+   "details": null,
+   "options": {
+    "channels": "conda-forge",
+    "force_pip": false,
+    "dry_run": true
+   },
+   "loading": false,
+   "mixed_env": false,
+   "pip_missing": true,
+   "message": ""
+  }
+ },
+ "envs": {
+  "en": {
+   "envs": [
+    {
+     "id": "C:\\Users\\you\\projects\\setup-ready\\.venv\\scripts\\python.exe",
+     "label": "Current interpreter",
+     "name": ".venv",
+     "python": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe",
+     "kind": "venv",
+     "backend": "pip",
+     "prefix": "C:\\Users\\you\\Projects\\setup-ready\\.venv",
+     "is_base": false,
+     "is_shared": false,
+     "current": true,
+     "running": true
+    },
+    {
+     "id": "C:\\Users\\you\\miniconda3\\python.exe",
+     "label": "conda: base",
+     "name": "base",
+     "python": "C:\\Users\\you\\miniconda3\\python.exe",
+     "kind": "conda-base",
+     "backend": "conda",
+     "prefix": "C:\\Users\\you\\miniconda3",
+     "is_base": true,
+     "is_shared": true,
+     "current": false,
+     "running": false
+    },
+    {
+     "id": "C:\\Users\\you\\miniconda3\\envs\\ml-env-1\\python.exe",
+     "label": "conda: ml-env-1",
+     "name": "ml-env-1",
+     "python": "C:\\Users\\you\\miniconda3\\envs\\ml-env-1\\python.exe",
+     "kind": "conda",
+     "backend": "conda",
+     "prefix": "C:\\Users\\you\\miniconda3\\envs\\ml-env-1",
+     "is_base": false,
+     "is_shared": false,
+     "current": false,
+     "running": false
+    },
+    {
+     "id": "C:\\Users\\you\\miniconda3\\envs\\ml-env-2\\python.exe",
+     "label": "conda: ml-env-2",
+     "name": "ml-env-2",
+     "python": "C:\\Users\\you\\miniconda3\\envs\\ml-env-2\\python.exe",
+     "kind": "conda",
+     "backend": "conda",
+     "prefix": "C:\\Users\\you\\miniconda3\\envs\\ml-env-2",
+     "is_base": false,
+     "is_shared": false,
+     "current": false,
+     "running": false
+    }
+   ],
+   "conda": {
+    "available": true,
+    "exe": "C:\\Users\\you\\miniconda3\\Scripts\\conda.exe",
+    "flavor": "conda"
+   },
+   "defaults": {
+    "venv_dir": "C:\\Users\\you\\Projects\\setup-ready\\.venv",
+    "python_version": "3.12",
+    "channels": "conda-forge"
+   },
+   "loading": false,
+   "last": {
+    "created": null
+   }
+  },
+  "ko": {
+   "envs": [
+    {
+     "id": "C:\\Users\\you\\projects\\setup-ready\\.venv\\scripts\\python.exe",
+     "label": "현재 인터프리터",
+     "name": ".venv",
+     "python": "C:\\Users\\you\\Projects\\setup-ready\\.venv\\Scripts\\python.exe",
+     "kind": "venv",
+     "backend": "pip",
+     "prefix": "C:\\Users\\you\\Projects\\setup-ready\\.venv",
+     "is_base": false,
+     "is_shared": false,
+     "current": true,
+     "running": true
+    },
+    {
+     "id": "C:\\Users\\you\\miniconda3\\python.exe",
+     "label": "conda: base",
+     "name": "base",
+     "python": "C:\\Users\\you\\miniconda3\\python.exe",
+     "kind": "conda-base",
+     "backend": "conda",
+     "prefix": "C:\\Users\\you\\miniconda3",
+     "is_base": true,
+     "is_shared": true,
+     "current": false,
+     "running": false
+    },
+    {
+     "id": "C:\\Users\\you\\miniconda3\\envs\\ml-env-1\\python.exe",
+     "label": "conda: ml-env-1",
+     "name": "ml-env-1",
+     "python": "C:\\Users\\you\\miniconda3\\envs\\ml-env-1\\python.exe",
+     "kind": "conda",
+     "backend": "conda",
+     "prefix": "C:\\Users\\you\\miniconda3\\envs\\ml-env-1",
+     "is_base": false,
+     "is_shared": false,
+     "current": false,
+     "running": false
+    },
+    {
+     "id": "C:\\Users\\you\\miniconda3\\envs\\ml-env-2\\python.exe",
+     "label": "conda: ml-env-2",
+     "name": "ml-env-2",
+     "python": "C:\\Users\\you\\miniconda3\\envs\\ml-env-2\\python.exe",
+     "kind": "conda",
+     "backend": "conda",
+     "prefix": "C:\\Users\\you\\miniconda3\\envs\\ml-env-2",
+     "is_base": false,
+     "is_shared": false,
+     "current": false,
+     "running": false
+    }
+   ],
+   "conda": {
+    "available": true,
+    "exe": "C:\\Users\\you\\miniconda3\\Scripts\\conda.exe",
+    "flavor": "conda"
+   },
+   "defaults": {
+    "venv_dir": "C:\\Users\\you\\Projects\\setup-ready\\.venv",
+    "python_version": "3.12",
+    "channels": "conda-forge"
+   },
+   "loading": false,
+   "last": {
+    "created": null
+   }
+  }
+ }
+}

@@ -35,12 +35,13 @@ MIN_PYTHON = (3, 10)
 
 
 def probe_dists(extra=()) -> list[tuple[str, str | None]]:
-    """(distribution, import name) for every preset package, then ``extra`` distribution names
+    """(distribution, import name) for every preset package, then pip and ``extra`` distribution names
     (a project's requirements: no import name, judged by installed metadata only). The child
     probe script is generated from this, so the two cannot drift."""
     dists: list[tuple[str, str | None]] = list(profiles.probe_packages())
-    known = {d for d, _ in dists}
-    dists += [(d, None) for d in extra if d not in known]
+    for d in ("pip", *extra):                       # pip: can the target install anything?
+        if d not in {k for k, _ in dists}:
+            dists.append((d, None))
     return dists
 
 
@@ -167,29 +168,10 @@ def probe_src(extra=()) -> str:
 PROBE_SRC = probe_src()
 
 
-def child_env() -> dict:
-    """Environment for a spawned interpreter / pip. A PyInstaller onefile binary prepends
-    its extraction dir (_MEIPASS, full of bundled .so/.dylib) to LD_LIBRARY_PATH /
-    DYLD_LIBRARY_PATH and saves the original as ``*_ORIG``. A child that inherits the
-    polluted path can dlopen the bundle's mismatched libs (libssl/libstdc++/...) and die at
-    import, so restore the originals (or drop the var if it was bundle-only)."""
-    env = dict(os.environ)
-    if getattr(sys, "frozen", False):
-        # PyInstaller only sets/backs up the per-platform loader-path var; it never touches
-        # LD_PRELOAD / DYLD_INSERT_LIBRARIES, so those are always user-set - leave them.
-        for var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
-            orig = env.get(var + "_ORIG")
-            if orig is not None:
-                env[var] = orig                 # restore what PyInstaller saved
-            elif var in env:
-                env.pop(var, None)              # bundle-only (no _ORIG) -> unset it
-    return env
-
-
 def _default_runner(cmd: list[str], timeout: int) -> tuple[int, str, str]:
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                           env=child_env(), **winproc.no_window_kwargs())
+                           env=winproc.child_env(), **winproc.no_window_kwargs())
         return p.returncode, p.stdout or "", p.stderr or ""
     except (OSError, subprocess.SubprocessError):
         return 127, "", "runner error"

@@ -7,6 +7,14 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  # What Qt WebEngine (the Linux webview) needs on a bare runner, plus a virtual display.
+  LINUX_GUI_LIBS: >-
+    xvfb libnss3 libnspr4 libasound2t64 libxkbfile1 libxcb-cursor0 libegl1 libgl1
+    libxkbcommon0 libxkbcommon-x11-0 libdbus-1-3 libglib2.0-0 libfontconfig1 libxcomposite1
+    libxdamage1 libxrandr2 libxtst6 libxshmfence1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
+    libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+
 jobs:
   lint:
     # Static gates: ruff (style + bug-prone patterns) and mypy (types) over the whole package.
@@ -19,41 +27,61 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,gui]"
+          python -m pip install -e ".[dev,gui]"      # gui: mypy checks the pywebview calls too
       - name: ruff
         run: python -m ruff check src tests packaging scripts
       - name: mypy
         run: python -m mypy
 
+  frontend:
+    # The web UI: types, lint, a build identical to the committed src/setup_ready/web (what pip
+    # installs carry, so they need no Node), and end-to-end checks against the mock backend.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Types and lint
+        run: |
+          npx tsc -b
+          npm run lint
+      - name: The committed build matches the sources
+        run: |
+          npm run build
+          git status --porcelain -- ../src/setup_ready/web
+          test -z "$(git status --porcelain -- ../src/setup_ready/web)" || {
+            echo "src/setup_ready/web is stale: run 'npm run build' in frontend/ and commit it"; exit 1; }
+      - name: End-to-end (mock backend)
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test
+
   test:
     # Cross-OS + version matrix: Windows path handling, subprocess, atomic writes and the
     # per-interpreter probes MUST be exercised in CI - not only on the maintainer's box.
-    # [gui] is installed so the ~160
-    # offscreen Qt tests actually run (they self-skip only when PySide6 is truly absent).
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
     runs-on: ${{ matrix.os }}
-    env:
-      QT_QPA_PLATFORM: offscreen        # PySide6 widgets build headless, no display server
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: System libs for headless Qt (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libglib2.0-0
-
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,gui]"
+          python -m pip install -e ".[dev]"
 
       - name: Run tests
         if: ${{ !(matrix.os == 'windows-latest' && matrix.python-version == '3.12') }}
@@ -65,6 +93,37 @@ jobs:
         if: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' }}
         run: python -m pytest -q --cov=setup_ready --cov-report=term
 
+  gui-smoke:
+    # The real window on each OS: pywebview opens the UI hidden and waits for the page to call
+    # back into Python (WebView2 on Windows, WebKit on macOS, Qt WebEngine under xvfb on Linux).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: System libs for the Linux webview
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_GUI_LIBS
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[gui]"
+      - name: Open the window and check the UI loads
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a python -m setup_ready.gui_web --self-check
+          else
+            python -m setup_ready.gui_web --self-check
+          fi
+
   build-smoke:
     # Fast spec guard: build + smoke both binaries on ONE OS for every PR / main push, so a broken
     # PyInstaller spec (or a frozen-import regression) is caught HERE instead of on release day when
@@ -72,17 +131,15 @@ jobs:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
-    env:
-      QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: System libs for headless Qt (Linux)
+      - name: System libs for the Linux webview
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libglib2.0-0
+          sudo apt-get install -y $LINUX_GUI_LIBS
       - name: Install build deps
         run: |
           python -m pip install --upgrade pip
@@ -95,7 +152,7 @@ jobs:
           set -euo pipefail
           dist/setup-ready --json --only system devices > report.json
           python -c "import json, sys; d = json.load(open('report.json')); bad = [c for c in d['checks'] if c['name'] in ('webcam', 'serial') and 'not installed' in c['detail']]; sys.exit('bundled cv2/pyserial failed to import: %s' % bad if bad else 0)"
-          dist/setup-ready-gui --self-check
+          xvfb-run -a dist/setup-ready-gui --self-check
           echo "console + GUI binaries build and smoke clean"
 
   build:
@@ -107,8 +164,6 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    env:
-      QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v7
 
@@ -116,14 +171,14 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: System libs for headless Qt (Linux)
+      - name: System libs for the Linux webview
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libglib2.0-0
+          sudo apt-get install -y $LINUX_GUI_LIBS
 
       - name: Install build deps
-        # .[build] = pyinstaller + opencv + pyserial (bundled device tools); .[gui] = PySide6
+        # .[build] = pyinstaller + opencv + pyserial (bundled device tools); .[gui] = pywebview
         # (bundled into the desktop binary). Pinned via pyproject, not hand-listed here.
         run: |
           python -m pip install --upgrade pip
@@ -144,17 +199,20 @@ jobs:
           python -c "import json, sys; d = json.load(open('report.json')); bad = [c for c in d['checks'] if c['name'] in ('webcam', 'serial') and 'not installed' in c['detail']]; sys.exit('bundled cv2/pyserial failed to import: %s' % bad if bad else 0)"
           echo "console binary emits valid JSON and the bundled device libs import: OK"
 
-      - name: Smoke test the GUI binary (Qt imports, offscreen construct + quit)
+      - name: Smoke test the GUI binary (opens the window hidden, waits for the UI)
         shell: bash
         run: |
           set -euo pipefail
           GUI=dist/setup-ready-gui
           [ -f "$GUI.exe" ] && GUI="$GUI.exe"
           [ -f "$GUI" ] || { echo "GUI binary missing: $GUI"; exit 1; }
-          # --self-check builds the QApplication + main window offscreen then exits 0, so a
-          # bundle that fails to load Qt/shiboken is caught here instead of on a user's desktop.
-          "$GUI" --self-check
-          echo "GUI binary constructs its window headless and exits clean: OK"
+          # a bundle missing the webview backend or the web UI files fails here, not on a desktop
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "$GUI" --self-check; else "$GUI" --self-check; fi
+          echo "GUI binary loads its UI and exits clean: OK"
+
+      - name: Zip the macOS app bundle
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent dist/setup-ready.app dist/setup-ready.app.zip
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
@@ -165,6 +223,7 @@ jobs:
             dist/setup-ready.exe
             dist/setup-ready-gui
             dist/setup-ready-gui.exe
+            dist/setup-ready.app.zip
           if-no-files-found: error
 
   pypi:
@@ -172,7 +231,7 @@ jobs:
     # token is stored in the repo. One-time setup on pypi.org: add a (pending) trusted publisher
     # for this repository, workflow "ci.yml", environment "pypi".
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, test, build]
+    needs: [lint, frontend, test, gui-smoke, build]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -214,7 +273,12 @@ jobs:
           for dir in artifacts/setup-ready-*; do
             os=${dir#artifacts/setup-ready-}; os=${os%-latest}; os=${os/ubuntu/linux}
             for f in "$dir"/*; do
-              base=$(basename "$f"); stem=${base%.exe}; ext=${base#"$stem"}
+              base=$(basename "$f")
+              case "$base" in
+                *.app.zip) stem=${base%.app.zip}; ext=.app.zip ;;
+                *.exe) stem=${base%.exe}; ext=.exe ;;
+                *) stem=$base; ext= ;;
+              esac
               cp "$f" "upload/$stem-$os$ext"
             done
           done

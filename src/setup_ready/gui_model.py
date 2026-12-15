@@ -1,8 +1,7 @@
-"""Pure view-model and process helpers for the desktop GUI (no PySide6 import).
+"""Pure view-model and process helpers shared by the UIs (``core_session`` and its services).
 
-Everything here is unit-testable without a display: report -> rows/badges/verdict, the shared
-fix plan, the confirm-dialog command text, and the subprocess / filesystem helpers the Qt
-workers call.
+Everything here is unit-testable without a display: report -> rows/verdict, the confirm-dialog
+command text, and the subprocess / filesystem helpers the background jobs call.
 """
 from __future__ import annotations
 
@@ -12,7 +11,6 @@ import sys
 from . import i18n, profiles, winproc
 from .health import CATEGORIES, Status
 
-STATUS_TAG = {Status.OK: "PASS", Status.WARN: "WARN", Status.FAIL: "FAIL", Status.INFO: "INFO"}
 STATUS_SEV = {Status.OK: "pass", Status.WARN: "warn", Status.FAIL: "fail", Status.INFO: "info"}
 _VERDICT_KEY = {Status.OK: "verdict.ok", Status.INFO: "verdict.info",
                 Status.WARN: "verdict.warn", Status.FAIL: "verdict.fail"}
@@ -68,24 +66,11 @@ def rows_by_category(report):
     return {cat: grouped[cat] for cat in CATEGORIES if cat in grouped}
 
 
-def summary_line(report):
-    c = report.counts()
-    return (f"{c[Status.OK]} pass, {c[Status.WARN]} warn, {c[Status.FAIL]} fail, "
-            f"{c[Status.INFO]} info")
-
-
 def summary_counts(report):
     """{ok,warn,fail,info} counts for the i18n 'summary' template."""
     c = report.counts()
     return {"ok": c[Status.OK], "warn": c[Status.WARN],
             "fail": c[Status.FAIL], "info": c[Status.INFO]}
-
-
-def verdict_text(report):
-    return {
-        Status.OK: "all good", Status.INFO: "all good (informational notes)",
-        Status.WARN: "usable, with warnings", Status.FAIL: "not ready - fix the FAILs",
-    }[report.worst()]
 
 
 def verdict_key(report):
@@ -123,7 +108,8 @@ def _env_runner(argv):
     import subprocess
     try:
         p = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=5, **winproc.no_window_kwargs())
+                           errors="replace", timeout=5, env=winproc.child_env(),
+                           **winproc.no_window_kwargs())
     except (OSError, subprocess.SubprocessError):
         return (1, "")
     return (p.returncode, p.stdout or "")

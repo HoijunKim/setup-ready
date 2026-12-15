@@ -1,7 +1,7 @@
 """Tests for the external-interpreter probe (pure; canned runner output, no subprocess)."""
 import json
 
-from setup_ready import envprobe, profiles
+from setup_ready import envprobe, profiles, winproc
 from setup_ready.health import Status, check_dependencies
 
 
@@ -163,14 +163,14 @@ def test_torch_state_from():
 
 
 def test_child_env_restores_bootloader_paths(monkeypatch):
-    monkeypatch.setattr(envprobe.sys, "frozen", True, raising=False)
-    monkeypatch.setattr(envprobe.os, "environ", {
+    monkeypatch.setattr(winproc.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(winproc.os, "environ", {
         "LD_LIBRARY_PATH": "/mei/xxx:/usr/lib",
         "LD_LIBRARY_PATH_ORIG": "/usr/lib",
         "DYLD_LIBRARY_PATH": "/mei/xxx",          # no _ORIG -> bundle-only -> dropped
         "PATH": "/usr/bin",
     })
-    env = envprobe.child_env()
+    env = winproc.child_env()
     assert env["LD_LIBRARY_PATH"] == "/usr/lib"    # restored to the original
     assert "DYLD_LIBRARY_PATH" not in env          # dropped (was bundle-only)
     assert env["PATH"] == "/usr/bin"
@@ -178,17 +178,23 @@ def test_child_env_restores_bootloader_paths(monkeypatch):
 
 def test_child_env_keeps_user_ld_preload(monkeypatch):
     # PyInstaller never manages LD_PRELOAD - a user-set value must survive
-    monkeypatch.setattr(envprobe.sys, "frozen", True, raising=False)
-    monkeypatch.setattr(envprobe.os, "environ",
+    monkeypatch.setattr(winproc.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(winproc.os, "environ",
                         {"LD_PRELOAD": "/opt/lib/libtcmalloc.so", "LD_LIBRARY_PATH": "/mei"})
-    env = envprobe.child_env()
+    env = winproc.child_env()
     assert env["LD_PRELOAD"] == "/opt/lib/libtcmalloc.so"
 
 
 def test_child_env_noop_when_not_frozen(monkeypatch):
-    monkeypatch.setattr(envprobe.sys, "frozen", False, raising=False)
-    monkeypatch.setattr(envprobe.os, "environ", {"LD_LIBRARY_PATH": "/whatever"})
-    assert envprobe.child_env()["LD_LIBRARY_PATH"] == "/whatever"   # untouched
+    monkeypatch.setattr(winproc.sys, "frozen", False, raising=False)
+    monkeypatch.setattr(winproc.os, "environ", {"LD_LIBRARY_PATH": "/whatever"})
+    assert winproc.child_env()["LD_LIBRARY_PATH"] == "/whatever"   # untouched
+
+
+def test_child_env_leaves_out_what_the_app_set_for_its_window(monkeypatch):
+    monkeypatch.setattr(winproc.os, "environ", {"QTWEBENGINE_DISABLE_SANDBOX": "1", "PATH": "/b"})
+    monkeypatch.setattr(winproc, "APP_ONLY_ENV", {"QTWEBENGINE_DISABLE_SANDBOX"})
+    assert winproc.child_env() == {"PATH": "/b"}
 
 
 def test_target_version_tuple():
@@ -198,10 +204,10 @@ def test_target_version_tuple():
 
 def test_probe_script_dists_are_generated_from_the_presets():
     dists = envprobe.probe_dists()
-    assert dists == profiles.probe_packages()
+    assert dists == [*profiles.probe_packages(), ("pip", None)]   # pip: can the target install?
     assert repr(dists) in envprobe.PROBE_SRC          # the child script carries the same list
-    extra = envprobe.probe_dists(["numpy", "foo-bar"])
-    assert extra[-1] == ("foo-bar", None) and len(extra) == len(dists) + 1   # numpy not repeated
+    extra = envprobe.probe_dists(["numpy", "pip", "foo-bar"])
+    assert extra[-1] == ("foo-bar", None) and len(extra) == len(dists) + 1   # no repeats
     assert "('foo-bar', None)" in envprobe.probe_src(["foo-bar"])
 
 

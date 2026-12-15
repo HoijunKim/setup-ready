@@ -1,15 +1,9 @@
-"""Pure view-model + helper tests for the doctor GUI module.
-
-These exercise only subprocess/Qt-free functions in ``setup_ready.doctor_gui`` (report rows,
-badges, verdict, atomic write, venv rmtree, fix plan), so they run WITHOUT the [gui] extra
-installed. The offscreen Qt smoke tests that need PySide6 live in test_doctor_gui.py, which
-skips as a whole when PySide6 is absent.
-"""
+"""gui_model: report rows and verdict, the atomic write and the venv delete the UIs share."""
 import os
 
 import pytest
 
-from setup_ready import doctor_gui
+from setup_ready import gui_model
 from setup_ready.health import Check, HealthReport, Status
 
 
@@ -26,44 +20,38 @@ def _report():
 
 def test_report_rows_and_grouping():
     r = _report()
-    assert len(doctor_gui.report_rows(r)) == 4
-    grouped = doctor_gui.rows_by_category(r)
+    assert len(gui_model.report_rows(r)) == 4
+    grouped = gui_model.rows_by_category(r)
     assert list(grouped) == ["system", "dependencies", "devices"]   # display order, present only
     assert grouped["dependencies"][1]["status"] is Status.WARN
 
 
-def test_summary_and_verdict_text():
-    r = _report()
-    assert "1 warn" in doctor_gui.summary_line(r)
-    assert "warning" in doctor_gui.verdict_text(r)
-
-
 def test_verdict_key_and_counts():
     r = _report()
-    assert doctor_gui.verdict_key(r) == "verdict.warn"
-    c = doctor_gui.summary_counts(r)
+    assert gui_model.verdict_key(r) == "verdict.warn"
+    c = gui_model.summary_counts(r)
     assert c["warn"] == 1 and set(c) == {"ok", "warn", "fail", "info"}
 
 
 def test_status_tags_cover_all_statuses():
     for s in Status:
-        assert s in doctor_gui.STATUS_SEV and s in doctor_gui.STATUS_TAG
+        assert s in gui_model.STATUS_SEV
 
 
 def test_row_title_is_human_and_falls_back_to_the_raw_id():
-    assert doctor_gui.row_title({"name": "python_version"}, "en") == "Python version"
-    assert doctor_gui.row_title({"name": "dep:yolo:torch"}, "en") == "Package"
-    assert doctor_gui.row_title({"name": "profile:whisper"}, "ko") == "Whisper (음성 인식)"
-    assert doctor_gui.row_title({"name": "profile:gone"}, "en") == "profile:gone"
-    assert doctor_gui.row_title({"name": "req:numpy"}, "en") == "Project requirement"
-    assert doctor_gui.row_title({"name": "tool:ffmpeg"}, "ko") == "명령줄 도구"
-    assert doctor_gui.row_title({"name": "brand_new_check"}, "en") == "brand_new_check"
+    assert gui_model.row_title({"name": "python_version"}, "en") == "Python version"
+    assert gui_model.row_title({"name": "dep:yolo:torch"}, "en") == "Package"
+    assert gui_model.row_title({"name": "profile:whisper"}, "ko") == "Whisper (음성 인식)"
+    assert gui_model.row_title({"name": "profile:gone"}, "en") == "profile:gone"
+    assert gui_model.row_title({"name": "req:numpy"}, "en") == "Project requirement"
+    assert gui_model.row_title({"name": "tool:ffmpeg"}, "ko") == "명령줄 도구"
+    assert gui_model.row_title({"name": "brand_new_check"}, "en") == "brand_new_check"
 
 
 def test_atomic_write_text_replaces_and_survives(tmp_path):
     target = tmp_path / "environment.yml"
     target.write_text("OLD CONTENT")
-    doctor_gui._atomic_write_text(str(target), "name: dev\ndependencies:\n- python=3.12")
+    gui_model._atomic_write_text(str(target), "name: dev\ndependencies:\n- python=3.12")
     got = target.read_text()
     assert "name: dev" in got and "OLD" not in got
     assert not any(p.name.endswith(".tmp") for p in tmp_path.iterdir())  # temp cleaned
@@ -81,7 +69,7 @@ def test_atomic_write_text_crash_safety_preserves_original(tmp_path, monkeypatch
 
     monkeypatch.setattr(os, "fsync", bad_fsync)
     with pytest.raises(OSError):
-        doctor_gui._atomic_write_text(str(target), "new content that must never land")
+        gui_model._atomic_write_text(str(target), "new content that must never land")
     # the pre-existing file is untouched (never truncated/replaced)...
     assert target.read_text() == "ORIGINAL CONTENT\n"
     # ...and the orphaned temp file was cleaned up, not left behind.
@@ -95,7 +83,7 @@ def test_rmtree_venv_removes_tree_including_readonly(tmp_path):
     ro = venv / "Scripts" / "python.pyc"
     ro.write_text("x")
     os.chmod(ro, stat.S_IREAD)                # a normal venv holds read-only files
-    ok, detail = doctor_gui._rmtree_venv(str(venv))
+    ok, detail = gui_model._rmtree_venv(str(venv))
     assert ok and detail == "" and not venv.exists()
 
 
@@ -115,27 +103,27 @@ def test_rmtree_venv_permission_error_persists(tmp_path, monkeypatch):
         raise PermissionError("locked (active shell holds it open)")
 
     monkeypatch.setattr(os, "chmod", bad_chmod)   # the onerror read-only retry can't recover
-    ok, detail = doctor_gui._rmtree_venv(str(venv))
+    ok, detail = gui_model._rmtree_venv(str(venv))
     assert ok is False
     assert detail                                 # captured message, not a raised exception
 
 
 def test_rows_fall_back_to_english_text_without_i18n_keys():
     row = {"detail": "plain detail", "hint": "plain hint"}
-    assert doctor_gui.row_detail(row, "ko") == "plain detail"
-    assert doctor_gui.row_hint(row, "ko") == "plain hint"
+    assert gui_model.row_detail(row, "ko") == "plain detail"
+    assert gui_model.row_hint(row, "ko") == "plain hint"
 
 
 def test_remedy_cmd_text_for_plain_remedies():
     from setup_ready.remedies import OPEN_URL, PIP, Remedy
-    assert doctor_gui.remedy_cmd_text(Remedy("p", PIP, "x", argv=["py", "-m", "pip"])) == "py -m pip"
-    assert doctor_gui.remedy_cmd_text(Remedy("u", OPEN_URL, "x", url="https://e.x")) == "https://e.x"
+    assert gui_model.remedy_cmd_text(Remedy("p", PIP, "x", argv=["py", "-m", "pip"])) == "py -m pip"
+    assert gui_model.remedy_cmd_text(Remedy("u", OPEN_URL, "x", url="https://e.x")) == "https://e.x"
 
 
 def test_env_runner_reports_output_and_survives_a_missing_executable():
     import sys
-    rc, out = doctor_gui._env_runner([sys.executable, "-c", "print('hello')"])
+    rc, out = gui_model._env_runner([sys.executable, "-c", "print('hello')"])
     assert rc == 0 and out.strip() == "hello"
-    assert doctor_gui._env_runner(["no-such-exe-setup-ready-test"]) == (1, "")
+    assert gui_model._env_runner(["no-such-exe-setup-ready-test"]) == (1, "")
 
 
