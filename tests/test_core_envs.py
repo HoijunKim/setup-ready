@@ -798,7 +798,12 @@ def test_delete_venv_guards(world):
     world.targets.append(("venv: v", loose_py))
     s, svc, _ = world.build()
     refuses(s, "pkg.not_a_venv", svc.plan_delete, eid(loose_py))          # outside the venv roots
-    refuses(s, "pkg.cannot_delete_running", svc.plan_delete, eid(sys.executable))
+
+
+def test_the_running_venv_is_never_deleted(world, monkeypatch):
+    s, svc, _ = world.build()
+    monkeypatch.setattr(sys, "prefix", world.proj)   # this app runs from that venv
+    refuses(s, "pkg.cannot_delete_running", svc.plan_delete, eid(world.proj_py))
 
 
 # ---------------------------------------------------------------- frozen / busy

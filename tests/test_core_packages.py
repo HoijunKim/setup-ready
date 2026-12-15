@@ -1,7 +1,10 @@
+import atexit
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import threading
 
 import pytest
@@ -10,6 +13,22 @@ from setup_ready import envtype, health, packages, winproc
 from setup_ready.core_packages import PackagesService
 from setup_ready.core_session import Session, UserError
 from setup_ready.core_settings import Settings
+
+
+def _fake_venv() -> str:
+    """A venv-shaped target. The runner's own Python may be a system install (CI's is), which the
+    base/shared guard rightly refuses to change; every command here is scripted, never run."""
+    prefix = tempfile.mkdtemp(prefix="sr-venv-")
+    atexit.register(shutil.rmtree, prefix, True)
+    bindir = os.path.join(prefix, "Scripts" if os.name == "nt" else "bin")
+    os.makedirs(bindir)
+    open(os.path.join(prefix, "pyvenv.cfg"), "w").close()
+    exe = os.path.join(bindir, "python.exe" if os.name == "nt" else "python")
+    open(exe, "w").close()
+    return exe
+
+
+PY = _fake_venv()
 
 
 def _msg(s, key, **fmt):
@@ -67,8 +86,9 @@ def _session(tmp_path, *, frozen=False, conda_exe=None, targets=None):
     s = Session(lambda e, d: events.append((e, d)), settings=Settings(str(tmp_path / "s.json")),
                 build_report=lambda **k: health.HealthReport(), frozen=frozen,
                 conda_exe=conda_exe,
-                targets=targets or (lambda: [("current", sys.executable)]),
+                targets=targets or (lambda: [("current", PY)]),
                 env_info=envtype.EnvInfo("venv", "venv", "x", sys.prefix, False))
+    s.python = PY                                      # picked: install there, not in the runner
     return s, events
 
 
@@ -106,9 +126,9 @@ def test_refresh_parses_pip_list_into_rows_and_curated_versions(tmp_path):
     job = svc.refresh()["job"]
     assert job["kind"] == "pkg:list"
     assert s.jobs.wait_idle(10)
-    assert r.calls == [packages.dist_list_argv(sys.executable)]
+    assert r.calls == [packages.dist_list_argv(PY)]
     st = svc.state()
-    assert st["target"]["python"] == sys.executable and st["target"]["backend"] == "pip"
+    assert st["target"]["python"] == PY and st["target"]["backend"] == "pip"
     assert st["target"]["kind"] == "venv" and st["target"]["is_shared"] is False
     assert [(x["name"], x["version"], x["outdated"]) for x in st["rows"]] == \
         [("numpy", "2.1", False), ("Pandas", "2.2", False), ("pip", "24.0", False)]
@@ -163,7 +183,7 @@ def test_outdated_marks_rows_and_upgrade_all_clears_them(tmp_path):
     assert rows["Pandas"]["latest"] == "" and rows["Pandas"]["outdated"] is False
 
     plan = svc.upgrade_outdated()["plan"]
-    argv = packages.pip_install_argv(sys.executable, ["numpy"], upgrade=True)
+    argv = packages.pip_install_argv(PY, ["numpy"], upgrade=True)
     assert plan["confirm"] == "yesno" and plan["steps"][0]["cmd"] == winproc.cmd_text(argv)
     r.out["list"] = (0, '[{"name": "numpy", "version": "2.3"}, {"name": "Pandas", "version": "2.2"}]')
     _run(s, {"plan": plan})
@@ -203,8 +223,8 @@ def test_check_and_cache_info_use_the_backend(tmp_path, monkeypatch):
     s.jobs.wait_idle(10)
     svc.cache_info()
     s.jobs.wait_idle(10)
-    assert r.calls == [packages.pip_check_argv(sys.executable),
-                       packages.pip_cache_info_argv(sys.executable)]
+    assert r.calls == [packages.pip_check_argv(PY),
+                       packages.pip_cache_info_argv(PY)]
     _prefix, py, exe = _conda_env(tmp_path, monkeypatch)
     svc2, s2, _ = _svc(tmp_path / "b", r, conda_exe=exe)
     _use(s2, "conda: dev", py)
@@ -218,13 +238,13 @@ def test_install_plan_lists_the_command_runs_it_and_refreshes(tmp_path):
     r = Runner({"list": (0, PIP_LIST)})
     svc, s, _ = _svc(tmp_path, r)
     plan = svc.install(["numpy==2.1"])["plan"]
-    argv = packages.pip_install_argv(sys.executable, ["numpy==2.1"], upgrade=True)
+    argv = packages.pip_install_argv(PY, ["numpy==2.1"], upgrade=True)
     assert plan["confirm"] == "none" and plan["warnings"] == []
     assert plan["steps"] == [{"label": plan["title"], "cmd": winproc.cmd_text(argv)}]
     assert r.calls == []                               # nothing runs before the plan does
     out = _run(s, {"plan": plan})
     assert out["job"]["kind"] == "pkg:change"
-    assert r.calls == [argv, packages.dist_list_argv(sys.executable)]
+    assert r.calls == [argv, packages.dist_list_argv(PY)]
     st = svc.state()
     assert st["message"] == s.t("remedy.done") and len(st["rows"]) == 3
     assert svc.copy_last_command() == winproc.cmd_text(argv)    # not the chained refresh
@@ -257,7 +277,7 @@ def test_install_curated_and_upgrade_build_pip_commands(tmp_path):
     svc, _s, _ = _svc(tmp_path)
     plan = svc.install_curated(["numpy", "Pandas"])["plan"]
     assert plan["steps"][0]["cmd"] == winproc.cmd_text(
-        packages.pip_install_argv(sys.executable, ["numpy", "Pandas"], upgrade=True))
+        packages.pip_install_argv(PY, ["numpy", "Pandas"], upgrade=True))
     plan = svc.upgrade(["numpy"])["plan"]
     assert plan["confirm"] == "none" and plan["steps"][0]["cmd"].endswith("--upgrade numpy")
 
@@ -320,7 +340,7 @@ def test_uninstall_needs_a_yes(tmp_path):
     assert plan["confirm"] == "yesno" and plan["danger"] is True
     assert "numpy, pandas" in plan["note"]
     assert plan["steps"][0]["cmd"] == winproc.cmd_text(
-        packages.pip_uninstall_argv(sys.executable, ["numpy", "pandas"]))
+        packages.pip_uninstall_argv(PY, ["numpy", "pandas"]))
 
 
 def test_install_requirements_is_pip_asks_and_needs_a_file(tmp_path, monkeypatch):
@@ -342,7 +362,7 @@ def test_cache_purge_asks_and_does_not_refresh(tmp_path):
     plan = svc.cache_purge()["plan"]
     assert plan["confirm"] == "yesno" and plan["note"] == s.t("pkg.confirm_purge")
     _run(s, {"plan": plan})
-    assert r.calls == [packages.pip_cache_purge_argv(sys.executable)]
+    assert r.calls == [packages.pip_cache_purge_argv(PY)]
 
 
 # ---------------------------------------------------------------- conda preview / apply
@@ -454,7 +474,7 @@ def test_pypi_search_hit_can_be_installed(tmp_path):
                   "hit": {"name": "httpx", "version": "0.27.0", "summary": "HTTP client"}}
     plan = svc.install_search_hit()["plan"]
     assert plan["steps"][0]["cmd"] == winproc.cmd_text(
-        packages.pip_install_argv(sys.executable, ["httpx"], upgrade=True))
+        packages.pip_install_argv(PY, ["httpx"], upgrade=True))
 
 
 def test_pypi_search_miss_and_errors(tmp_path):
@@ -540,6 +560,7 @@ def test_export_requirements_with_nothing_to_write_fails_cleanly(tmp_path):
 def test_frozen_without_a_target_refuses_everything(tmp_path):
     r = Runner()
     svc, s, _ = _svc(tmp_path, r, frozen=True, targets=list)
+    s.python = ""                                      # nothing picked
     msg = s.t("pkg.no_target_frozen")
     assert svc.state()["target"] is None
     actions = (svc.refresh, svc.outdated, svc.check, svc.cache_info, svc.cache_purge,
@@ -559,11 +580,9 @@ def test_frozen_never_runs_the_app_itself(tmp_path, monkeypatch):
     r = Runner()
     svc, s, _ = _svc(tmp_path, r, frozen=True)
     monkeypatch.setattr(s, "install_target", lambda: sys.executable)
-    with pytest.raises(UserError, match=_msg(s, "pkg.no_target_frozen")):
-        svc.refresh()
-    plan = svc.install(["numpy"])["plan"]
-    with pytest.raises(UserError, match=_msg(s, "pkg.no_target_frozen")):
-        s.run_plan(plan["id"])
+    for call in (svc.refresh, lambda: svc.install(["numpy"])):   # refused before any plan
+        with pytest.raises(UserError, match=_msg(s, "pkg.no_target_frozen")):
+            call()
     assert r.calls == []
 
 
@@ -601,12 +620,12 @@ def test_a_target_without_pip_says_so_and_installs_pip_first(tmp_path):
     with pytest.raises(UserError, match=re.escape(s.t("pkg.no_pip"))):
         svc.outdated()                                 # a pip-only read: a clear message
     plan = svc.install(["requests"])["plan"]
-    ensure = packages.ensurepip_argv(sys.executable)
-    argv = packages.pip_install_argv(sys.executable, ["requests"], upgrade=True)
+    ensure = packages.ensurepip_argv(PY)
+    argv = packages.pip_install_argv(PY, ["requests"], upgrade=True)
     assert [st["cmd"] for st in plan["steps"]] == [winproc.cmd_text(ensure), winproc.cmd_text(argv)]
     r.out["list"] = (0, PIP_LIST)                      # ensurepip worked: pip is listed now
     _run(s, {"plan": plan})
-    assert r.calls[1:] == [ensure, argv, packages.dist_list_argv(sys.executable)]
+    assert r.calls[1:] == [ensure, argv, packages.dist_list_argv(PY)]
     assert svc.state()["pip_missing"] is False
 
 
@@ -645,7 +664,7 @@ def test_the_listing_script_runs_without_pip_and_matches_pip_list_shape():
 def test_switching_the_target_drops_the_old_list_at_once(tmp_path):
     other = str(tmp_path / "other" / "python.exe")
     svc, s, events = _svc(tmp_path, Runner({"list": (0, PIP_LIST)}),
-                          targets=lambda: [("current", sys.executable), ("venv: other", other)])
+                          targets=lambda: [("current", PY), ("venv: other", other)])
     svc.refresh()
     assert s.jobs.wait_idle(10) and svc.state()["rows"]
     events.clear()

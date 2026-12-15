@@ -86,7 +86,9 @@ class PackagesService:
 
     def _target(self) -> envtype.TargetEnv:
         t = self._resolve()
-        if t is None:
+        # a frozen build's sys.executable is the app itself, never an interpreter to install into
+        if t is None or (self.s.frozen and os.path.normcase(t.python_exe)
+                         == os.path.normcase(sys.executable)):
             raise UserError(self.s.t("pkg.no_target_frozen"))
         return t
 
