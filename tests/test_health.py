@@ -603,3 +603,12 @@ def test_requirements_with_their_own_index_get_no_per_package_fix(tmp_path):
     assert head.hint_key == "hint.req_whole_file" and head.hint_args["cmd"] == row.hint
     rep = HealthReport([head, row])
     assert health.missing_fix_dists(rep) == []                         # fix-all skips it too
+
+
+def test_check_pip_reads_the_target_and_points_at_ensurepip():
+    ok = health.check_pip(lambda d: "24.0" if d == "pip" else None)
+    assert ok.status is Status.OK and ok.detail == "pip 24.0"
+    missing = health.check_pip(lambda d: None)
+    assert missing.status is Status.WARN and missing.category == "system"
+    assert "ensurepip" in missing.hint and missing.hint_key == "hint.pip_missing"
+    assert health.check_pip().detail_key in ("detail.pip_ok", "detail.pip_missing")   # local default

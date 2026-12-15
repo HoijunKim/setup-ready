@@ -6,7 +6,8 @@
 
 Prereqs in the build environment (per OS - PyInstaller cannot cross-compile):
     pip install -e ".[build]"              # pyinstaller + opencv + pyserial (console doctor)
-    pip install -e ".[build,gui]"          # + PySide6 for the desktop GUI (--gui / --all)
+    pip install -e ".[build,gui]"          # + pywebview for the desktop GUI (--gui / --all)
+    (cd frontend && npm ci && npm run build) # the web UI the GUI binary bundles
 
 Produces dist/setup-ready and/or dist/setup-ready-gui (with .exe on Windows).
 """

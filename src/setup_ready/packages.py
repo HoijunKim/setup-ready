@@ -128,6 +128,27 @@ def pip_list_argv(python_exe):
     return _pip(python_exe) + ["list", "--format=json"]
 
 
+# What is installed, read with the stdlib inside the target: works without pip (a uv-made venv has
+# none) and is faster than `pip list`. The first distribution of a name on sys.path wins, as on
+# import. One JSON line in `pip list --format=json` shape, so parse_pip_list reads both.
+_DIST_LIST = (
+    "import importlib.metadata as m, json, re\n"
+    "seen = {}\n"
+    "for d in m.distributions():\n"
+    "    n = d.metadata['Name']\n"
+    "    if n and re.sub(r'[-_.]+', '-', n).lower() not in seen:\n"
+    "        seen[re.sub(r'[-_.]+', '-', n).lower()] = {'name': n, 'version': d.version}\n"
+    "print(json.dumps(sorted(seen.values(), key=lambda r: r['name'].lower())))\n")
+
+
+def dist_list_argv(python_exe):
+    return [python_exe, "-c", _DIST_LIST]
+
+
+def ensurepip_argv(python_exe):
+    return [python_exe, "-m", "ensurepip", "--upgrade"]
+
+
 def pip_install_argv(python_exe, specs, upgrade=False):
     argv = _pip(python_exe) + ["install"]
     if upgrade:

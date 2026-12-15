@@ -1,10 +1,12 @@
 """Tests for the environment provisioner / GPU doctor (pure logic, no hardware)."""
 import json
+import os
 import sys
 import types
 
 import pytest
 
+import setup_ready
 from setup_ready import doctor, profiles, winproc
 from setup_ready.health import Status
 
@@ -672,6 +674,19 @@ def test_run_fix_stops_after_a_failed_step(monkeypatch):
     assert calls == [["/t/py", "-m", "pip", "install", "--upgrade", "torch"]]   # no index: PyPI
 
 
+def test_run_fix_adds_pip_first_to_a_target_without_it(monkeypatch):
+    from setup_ready.health import Check, HealthReport
+    calls = []
+    monkeypatch.setattr(doctor.subprocess, "call", lambda cmd, **k: calls.append(cmd) or 0)
+    monkeypatch.setattr(doctor, "detect", lambda: {"recommended": {}})
+    rep = HealthReport([Check("pip", "system", Status.WARN),
+                        Check("a", "dependencies", Status.FAIL, fix_dists=("numpy",))])
+    assert doctor._run_fix(types.SimpleNamespace(yes=True, dry_run=False), rep,
+                           python_exe="/t/py") == 0
+    assert calls == [["/t/py", "-m", "ensurepip", "--upgrade"],
+                     ["/t/py", "-m", "pip", "install", "--upgrade", "numpy"]]
+
+
 def test_run_fix_points_a_whole_only_project_at_its_own_install(monkeypatch, capsys, tmp_path):
     from setup_ready import health
     calls = []
@@ -903,3 +918,20 @@ def test_run_health_check_threads_profile_to_the_report(monkeypatch, capsys):
     args = doctor.build_parser().parse_args(["--profile", "whisper", "--json"])
     assert doctor._run_health_check(args) == 0
     assert seen["a"][4] is profiles.get("whisper") and seen["a"][5] is None
+
+
+def test_python_paths_are_made_absolute_and_bare_names_found_on_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    got = doctor.build_parser().parse_args(["--python", "env/bin/python"]).python
+    assert got == os.path.join(str(tmp_path), "env", "bin", "python")   # native separators
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert doctor.interpreter_arg("python3") == "/usr/bin/python3"
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
+    assert doctor.interpreter_arg("python3") == "python3"   # reported as unprobeable later
+
+
+def test_version_flag(capsys):
+    with pytest.raises(SystemExit) as e:
+        doctor.build_parser().parse_args(["--version"])
+    assert e.value.code == 0
+    assert capsys.readouterr().out.strip() == f"setup-ready {setup_ready.__version__}"

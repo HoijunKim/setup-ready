@@ -1,0 +1,6 @@
+# The web UI is rebuilt in CI (on Linux) and compared byte for byte with the committed build in
+# src/setup_ready/web, so its sources keep LF line endings on every OS.
+frontend/** text=auto eol=lf
+# Build output: stored exactly as `npm run build` writes it.
+src/setup_ready/web/** -text linguist-generated=true
+frontend/src/mock-fixture.json linguist-generated=true

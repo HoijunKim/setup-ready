@@ -10,3 +10,6 @@ dist/
 .coverage
 .mypy_cache/
 .ruff_cache/
+
+# Playwright (MCP screenshots, test runs)
+.playwright-mcp/

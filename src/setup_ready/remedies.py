@@ -99,10 +99,11 @@ def _torch_remedy(py, specs) -> Remedy:
 
 
 def _pip_dep_remedies(check, ctx: _Context) -> list[Remedy]:
-    """Missing/outdated dependency -> install it into the target. torch-family packages go to the
-    GPU-aware torch remedy (a plain PyPI wheel can be CPU-only). A preset's overview row (INFO)
-    offers one install for all its missing packages; a per-package row offers that package."""
-    if not (check.category == "dependencies" and check.fix_dists and ctx.py is not None
+    """Missing/outdated dependency (or a device library such as opencv / pyserial) -> install it
+    into the target. torch-family packages go to the GPU-aware torch remedy (a plain PyPI wheel
+    can be CPU-only). A preset's overview row (INFO) offers one install for all its missing
+    packages; a per-package row offers that package."""
+    if not (check.category in ("dependencies", "devices") and check.fix_dists and ctx.py is not None
             and (check.status in (Status.WARN, Status.FAIL) or check.name.startswith("profile:"))):
         return []
     torch = [d for d in check.fix_dists if _is_torch(d)]
@@ -158,7 +159,29 @@ def _python_pick_remedies(check, ctx: _Context) -> list[Remedy]:
     return [Remedy("py-pick", PYTHON_PICK, "remedy.install_python", danger=True)]
 
 
-_RULES = (_pip_dep_remedies, _torch_remedies, _onnxruntime_remedies,
+def _ensurepip(py: str) -> Remedy:
+    return Remedy("ensurepip", PIP, "remedy.ensurepip", argv=[py, "-m", "ensurepip", "--upgrade"])
+
+
+def _pip_missing_remedies(check, ctx: _Context) -> list[Remedy]:
+    """No pip in the target -> install it with the stdlib ensurepip."""
+    if not (check.name == "pip" and check.status is Status.WARN and ctx.py is not None):
+        return []
+    return [_ensurepip(ctx.py)]
+
+
+def with_pip(queue: list[Remedy], report) -> list[Remedy]:
+    """``queue`` with ensurepip first when the report found no pip in the target and a step runs
+    ``python -m pip`` (it would fail with "No module named pip")."""
+    if not any(c.name == "pip" and c.status is Status.WARN for c in report.checks):
+        return queue
+    pip_argv = next((r.argv for r in queue if r.argv and r.argv[1:3] == ["-m", "pip"]), None)
+    if pip_argv is None or any(r.id == "ensurepip" for r in queue):
+        return queue
+    return [_ensurepip(str(pip_argv[0])), *queue]
+
+
+_RULES = (_pip_missing_remedies, _pip_dep_remedies, _torch_remedies, _onnxruntime_remedies,
           _camera_privacy_remedies, _python_pick_remedies)
 
 
@@ -194,4 +217,4 @@ def fix_all_safe(report, python_exe=None) -> list[Remedy]:
     if rest:
         out.append(Remedy("fixall", PIP, "remedy.fixall",
                           argv=[py, "-m", "pip", "install", "--upgrade", *rest]))
-    return out
+    return with_pip(out, report)

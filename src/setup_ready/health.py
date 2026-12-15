@@ -420,6 +420,18 @@ def check_requirements(path, version_of=_local_version, marker_env=None) -> list
 # System checks.                                                              #
 # --------------------------------------------------------------------------- #
 
+def check_pip(version_of=None) -> Check:
+    """pip in the install target: every install runs ``python -m pip``, and a venv made by uv
+    (or with ``--without-pip``) has none. The stdlib ``ensurepip`` adds it."""
+    v = (version_of or _local_version)("pip")
+    if v:
+        return Check("pip", "system", Status.OK, f"pip {v}",
+                     detail_key="detail.pip_ok", detail_args={"ver": v})
+    return Check("pip", "system", Status.WARN, "pip is not installed in this environment",
+                 hint="python -m ensurepip --upgrade",
+                 detail_key="detail.pip_missing", hint_key="hint.pip_missing")
+
+
 def check_python_version(version_info=None) -> Check:
     v = tuple((version_info or sys.version_info)[:3])
     ok = v[:2] >= MIN_PYTHON
@@ -478,7 +490,7 @@ def _probe_onnx_providers(python_exe):
         "    print('SRORT_OK:' + ','.join(ort.get_available_providers()))\n")
     try:
         out = subprocess.run(winproc.python_c(python_exe, script), capture_output=True, text=True, timeout=30,
-                             **winproc.no_window_kwargs())
+                             env=winproc.child_env(), **winproc.no_window_kwargs())
     except Exception as e:
         return ("unknown", f"{type(e).__name__}: {e}")
     for line in out.stdout.splitlines():
@@ -974,6 +986,7 @@ def run_health(root=None, active_probe=False, camera=0, port=None,
 
     if want("system"):
         report.add(check_python_version(python_version))
+        report.add(check_pip(version_of))
         # The environment check describes the RUNNING interpreter, so it is only valid when the
         # running interpreter is the install target (local path). It is opt-in so the delegated
         # (--python / frozen) report - whose system section is about the EXTERNAL target - does
